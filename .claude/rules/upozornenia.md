@@ -413,3 +413,14 @@ paths:
   karta. Štítky vo webe: `TYPE_LABELS` (Card aj ResolvedList) + `LINK_LABELS`
   („Otvoriť Vypredané → Skladom", odkaz `/?tab=restock`) + `upozorneniaApi.ts`
   Zod enum — pri ĎALŠOM type všetky štyri miesta naraz (tsc vynúti len `Record`).
+- **SIEDMA pgEnum hodnota `velkost_vypnuta` (migrácia 0068, `ADD VALUE` bez
+  použitia v DDL — `database.md` issue 476 precedens; v tej istej migrácii
+  len `ADD COLUMN variant.manual_off_at`).** Karta „Veľkosť <kód> vypnutá,
+  hoci ju dodávateľ má — posúď" (rozhodnutie D-0232) vzniká VNÚTRI transakcie
+  katalógového importu (`restock/manual-off.ts`, volané z `catalog/ingest.ts`),
+  rovnaký vzor ako `vratenie` v importe objednávok. ZNOVA-OHLÁSITEĽNÁ (#268
+  rodina): dedupKey `velkost-vypnuta:<code>` na VARIANT, karta sa sama
+  zatvorí (`autoResolveByDedupKey`), keď variant znova prejde do `sellable`;
+  ďalšie ručné vypnutie po vyriešení = nová karta. Odkaz vedie na stránku
+  dodávateľa. Štítky vo webe na všetkých štyroch miestach naraz
+  (`TYPE_LABELS` Card aj ResolvedList, `LINK_LABELS`, `upozorneniaApi.ts` Zod enum).

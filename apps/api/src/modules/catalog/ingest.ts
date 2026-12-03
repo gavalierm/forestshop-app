@@ -3,6 +3,7 @@ import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { catalogSnapshots, ingestIssues, products, variants } from "../../db/schema.js";
 import { log } from "../../logger.js";
+import { applyManualOff, findStockDrops } from "../restock/manual-off.js";
 import { decodeCp1250, parseDelimited } from "./csv.js";
 import { logFeedConflictsAfterImport } from "./feed-cross-check.js";
 import { redactSourceLabel } from "./fetcher.js";
@@ -387,6 +388,10 @@ export async function ingestCatalog(
           });
       }
 
+      // Rozhodnutie D-0232: pokles zásoby z > 0 na 0 sa musí zmerať PRED
+      // prepisom variantov (`restock/manual-off.ts`).
+      const droppedCodes = await findStockDrops(tx, records);
+
       for (const batch of chunk(records, INGEST_BATCH_SIZE)) {
         await tx
           .insert(variants)
@@ -456,6 +461,10 @@ export async function ingestCatalog(
           });
       }
 
+      // Ručne vypnutá veľkosť (D-0232): značka + karta na Upozorneniach, alebo
+      // zrušenie značky pri návrate do predaja — v tej istej transakcii.
+      const manualOff = await applyManualOff(tx, droppedCodes, options.now);
+
       const missing = await tx
         .update(variants)
         .set({ missingSince: options.now })
@@ -477,6 +486,7 @@ export async function ingestCatalog(
           issueCount: issues.length,
           rowCount,
           byteSize,
+          manualOff,
         },
         "katalóg naimportovaný",
       );

@@ -25,7 +25,8 @@ paths:
   sám nestačí.
 - **Predobjednávka je od issue 526 tiež vstupom do prepnutia, ale kotví sa na
   `state='sellable'` + TEXTE, nie na novom stave.** Shoptet text „Predobjednávka"
-  necháva `deriveVariantState` na `sellable` (zákazník ho smie objednať), takže
+  nemá v `deriveVariantState` vlastnú vetvu (od 3. 12. 2026 rozhoduje zásoba —
+  so zásobou > 0 je `sellable`, pri nule ho vezme vypredaná vetva), takže
   katalóg / feed-cross-check / pairing / vyhľadávanie ho vidia presne ako
   doteraz — vedome sa NEZAVIEDLA nová `variant_state` enum hodnota (bola by to
   migrácia + owner-viditeľná prekvalifikácia naprieč všetkými konzumentmi
@@ -88,8 +89,38 @@ paths:
   rozhoduje človek) — nikdy sa nevyhlási `available` na takomto rozpore. Prvý
   výskyt takého prvku v dokumente patrí hlavnému produktu — rovnaká trieda sa
   môže opakovať aj pri súvisiacich produktoch nižšie na stránke.
-- **Obe polia dostupnosti sa do Shoptetu zapisujú NARAZ, ale `stock` sa
-  nezapisuje VÔBEC (issue 219).** Shoptet zobrazuje `availabilityOutOfStock`,
+- **Od 3. 12. 2026 (obchod riadený zásobou) zapisuje restock kanonický riadok
+  „predáva sa": `code;pairCode;stock;availabilityInStock;availabilityOutOfStock`
+  = `999999;Skladom;Momentálne vypredané`** (`availabilityWrite("selling")` zo
+  `shop-availability/states.ts`, `buildRestockCsv`). Bez zásoby > 0 sa
+  produkt kúpiť nedá; text pri nule prepne Shoptet sám. `productVisibility`
+  sa NEZAPISUJE (kandidát je vždy `visible`, stĺpec bol len potvrdením stavu)
+  ani nič iné. Ďalší import variant prečíta ako `sellable` (round-trip test v
+  `states.test.ts`), takže prestane byť kandidátom.
+- **Ručne vypnutá veľkosť sa NEZAPNE a nahlási sa (rozhodnutie D-0232,
+  `restock/manual-off.ts`).** Signál „kto vypol": katalógový import zistí
+  POKLES ZÁSOBY variantu z > 0 na <= 0 (nový stav `out_of_stock`; meria sa
+  zásoba uložená v DB pred zápisom importu, NIE zmena stavu — prvý import po
+  zmene odvodenia by inak hromadne „vypol" tisíce variantov). Ak dodávateľ v
+  tom čase mal platné potvrdenie `available` (≤ 48 h — tá istá
+  `supplierConfirmedAvailable` + `supplierStockOfVariant` ako výber
+  kandidátov), vypol ho niekto iný → `variant.manual_off_at` + karta
+  `velkost_vypnuta` (dedupKey `velkost-vypnuta:<code>`, odkaz na dodávateľa)
+  v tej istej transakcii importu. Dodávateľ dostupnosť nemal / nevedel ju
+  prečítať → vypnutie podľa dodávateľa, restock ho zapne ako doteraz. Značka
+  sa zruší a karta sa sama zatvorí, keď variant znova prejde do `sellable`
+  (ručne alebo restockom). `allRestockCandidates` má `manual_off_at IS NULL`,
+  takže beh aj overovací zoznam ukazujú tú istú množinu. Skrytá veľkosť
+  (`variantVisibility` 0 = predaj skončil) sa nezapne nikdy — je
+  `discontinued` a vylúči ju kotva na `state`. Známe obmedzenie: keď majiteľ
+  vypne veľkosť skôr, než scraper zachytí výpadok u dodávateľa (staré
+  potvrdenie `available` ešte platí), vznikne karta navyše — operátor ju
+  posúdi; naopak ručné vypnutie, keď dodávateľ práve nemá, sa od vypnutia
+  podľa dodávateľa rozlíšiť nedá. Variant so SKUTOČNOU malou zásobou (nie
+  999999), ktorý vypredajú objednávky, kým ho dodávateľ má, sa tiež vyhodnotí
+  ako ručne vypnutý (karta namiesto automatického zapnutia).
+- **HISTORICKÉ (do 3. 12. 2026): Obe polia dostupnosti sa do Shoptetu
+  zapisovali NARAZ, ale `stock` sa nezapisoval VÔBEC (issue 219).** Shoptet zobrazuje `availabilityOutOfStock`,
   keď sklad klesne na nulu (overené v ostrej prevádzke starej appky
   14. 7. 2026), a v tomto obchode je zásoba trvalo nulová — majiteľ skladovú
   logistiku nepoužíva. Preto sa musia nastaviť OBA texty (inak zákazníkovi

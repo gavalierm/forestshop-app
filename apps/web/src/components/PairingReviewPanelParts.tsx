@@ -31,7 +31,7 @@ export function TerminalButtons({
           submit({ status: "unavailable" });
         }}
         data-testid={`pairing-review-unavailable-${productKey}`}
-        title="visible + Vypredané, stock 0 — dočasne, ostáva na re-kontrolu"
+        title="zásoba 0 + Momentálne vypredané (neukončené veľkosti) — dočasne, ostáva na re-kontrolu"
       >
         📦 Nie je skladom
       </button>
@@ -43,7 +43,7 @@ export function TerminalButtons({
           submit({ status: "discontinued" });
         }}
         data-testid={`pairing-review-discontinued-${productKey}`}
-        title="detailOnly + Predaj výrobku skončil — link ostane pre Google"
+        title="Predaj skončil, viditeľná ostane len stredná veľkosť, produkt detailOnly — link ostane pre Google"
       >
         🚫 Už sa nebude predávať
       </button>

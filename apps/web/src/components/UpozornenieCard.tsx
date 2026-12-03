@@ -44,6 +44,8 @@ const TYPE_LABELS: Readonly<Record<UpozornenieRow["type"], string>> = {
   objednavka_visi: "Objednávka visí",
   // issue 598: Vypredané → Skladom nebežalo, Shoptet blokoval IP servera.
   shoptet_blokovanie: "Shoptet blokuje server",
+  // Rozhodnutie D-0232: veľkosť vypnutá, hoci ju dodávateľ má — posúdiť.
+  velkost_vypnuta: "Vypnutá veľkosť",
 };
 
 // Code review (issue 269, druhé kolo, finding 10): štítok odkazu sa odvodzuje
@@ -68,6 +70,8 @@ const LINK_LABELS: Readonly<Partial<Record<UpozornenieRow["type"], string>>> = {
   objednavka_visi: "Otvoriť objednávku v Shoptete",
   // issue 598: odkaz vedie na obrazovku Vypredané → Skladom (`/?tab=restock`).
   shoptet_blokovanie: "Otvoriť Vypredané → Skladom",
+  // Odkaz vedie na stránku produktu u dodávateľa (`restock/manual-off.ts`).
+  velkost_vypnuta: "Otvoriť stránku dodávateľa",
 };
 const DEFAULT_LINK_LABEL = "Otvoriť odkaz";
 

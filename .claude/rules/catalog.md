@@ -1,6 +1,7 @@
 ---
 paths:
   - "apps/api/src/modules/catalog/**"
+  - "apps/api/src/modules/shop-availability/**"
   - "apps/api/src/http/catalog-routes.ts"
   - "apps/web/src/catalogApi.ts"
   - "apps/web/src/components/CatalogPage.tsx"
@@ -26,7 +27,30 @@ paths:
   poradové číslo od Shoptetu a pri ~2 700 jednovariantných produktoch je prázdne.
   `code`-prefix pred prvou lomkou si ponecháva len odvodenie `sizeLabel`
   (`40237/3XL` → veľkosť `3XL`).
-- **`stock` NEVSTUPUJE do odvodenia stavu variantu a prázdny text dostupnosti
+- **Od 3. 12. 2026 je obchod riadený ZÁSOBOU a zásoba stav RIADI** (Shoptet:
+  globálne „Nákup do mínusu = Nepovoliť – zobraziť produkt"). `deriveVariantState`
+  (`availability.ts`): skrytý produkt (`HIDDEN_VISIBILITIES`) → `discontinued`;
+  `variantVisibility` "0" → `discontinued`; efektívny text obsahuje „skon"
+  („Predaj skončil", historicky „Predaj výrobku skončil") → `discontinued`;
+  inak **zásoba > 0 → `sellable`, zásoba <= 0 → `out_of_stock`**. Iné texty
+  („Vypredané", „Není skladem", …) o predaji už nerozhodujú. `effectiveAvailabilityText`
+  napodobňuje Shoptet: pole vybrané podľa zásoby, a keď je prázdne,
+  PREDVOLENÝ text podľa zásoby (> 0 „Skladom", inak „Momentálne vypredané") —
+  NIKDY druhé pole. Dôkaz (export 3. 12. 2026): TX-TS-PZ/L má zásobu 999999,
+  `availabilityInStock` prázdne, `availabilityOutOfStock` „Momentálne
+  vypredané" — web ukazuje InStock, staré pravidlo (siahnuť po druhom poli)
+  odvodilo `out_of_stock`. Platné dostupnosti v Shoptete sú LEN tri
+  (Skladom / Momentálne vypredané / Predaj skončil); názvy, zásoby (999999 /
+  0) a predvolené texty má JEDINÝ zdroj `shop-availability/states.ts` —
+  nikdy literál inde. **Výnimka „povoliť mínus"** (`negativeAmount` 1, ~124
+  produktov k 3. 12. 2026) sa pri zásobe 0 kúpiť dá, appka ju zatiaľ vedie ako
+  `out_of_stock` (nerieši sa — ak to bude treba, rozhodne o tom vlastný ticket).
+  Prvý import po nasadení preklasifikuje varianty so zásobou <= 0 a prázdnym
+  textom z `sellable` na `out_of_stock` bez toho, aby sa v Shoptete niečo
+  zmenilo — preto značka ručného vypnutia (`restock/manual-off.ts`) meria
+  POKLES ZÁSOBY, nie zmenu stavu.
+- **HISTORICKÉ (platilo do 3. 12. 2026, kým obchod dovoľoval nákup do mínusu):
+  `stock` NEVSTUPUJE do odvodenia stavu variantu a prázdny text dostupnosti
   NIE JE vypredané (issue 219, zmerané na produkcii 4. 8. 2026).** Majiteľ v
   Shoptete skladovú logistiku NEPOUŽÍVA a `negativeAmount = 1` je nastavené na
   VŠETKÝCH 14 071 riadkoch exportu — zákazník teda produkt kúpi aj pri nulovej
@@ -40,18 +64,21 @@ paths:
   zapnutie, hoci sú bežne v predaji. **Test na KAŽDÉ ďalšie pravidlo
   odvodzujúce niečo zo `stock`: over to na ŽIVEJ stránke produktu
   (`schema.org/InStock`/`OutOfStock`), nie z hodnoty v exporte** — v tomto
-  obchode je zásoba dekoratívna.
-- **Rozdelenie textov dostupnosti na reálnom exporte** (viditeľné varianty,
-  4. 8. 2026 — užitočné pri každom ďalšom odhade „koľko toho je"): prázdny text
+  obchode bola vtedy zásoba dekoratívna. (Overovanie na živej stránke platí
+  naďalej; dekoratívna zásoba už nie.)
+- **HISTORICKÉ — rozdelenie textov dostupnosti na reálnom exporte** (viditeľné
+  varianty, 4. 8. 2026, pred prechodom na stav riadený zásobou): prázdny text
   6 793, „Predaj výrobku skončil" 5 692, „Skladom" 512, „Vypredané" 145,
   „Momentálne nedostupné" 18. Naozaj vypredaných viditeľných variantov je teda
   153, nie tisíce.
 - **Dostupnosť je voľný text, nie číselník.** Reálne pozorované hodnoty: `Skladom`,
   `Skladem`, `Vypredané`, `Predaj výrobku skončil`, `Není skladem`,
   `Momentálne nedostupné`, `Dodanie 1-3 dni`, `Na dotaz`, `Predobjednávka`. Pôvodný
-  text sa ukladá nezmenený, stav (`sellable`/`out_of_stock`/`discontinued`) sa z neho
-  ODVODZUJE v `availability.ts`. Nový text pribudne → doplň pravidlo AJ test tam,
-  nikdy nie „opravou" uloženého textu.
+  text sa ukladá nezmenený, stav (`sellable`/`out_of_stock`/`discontinued`) sa
+  ODVODZUJE v `availability.ts` (od 3. 12. 2026 zo zásoby + značky „skon", viď
+  vyššie). Nový text pribudne → doplň pravidlo AJ test tam, nikdy nie
+  „opravou" uloženého textu. Appka sama do Shoptetu zapisuje LEN tri platné
+  názvy (`.claude/rules/shoptet-writeback.md`).
 - **`variantVisibility` je per-variantný prepínač, NEZÁVISLÝ od `productVisibility`**
   (final-wave-b, položka 5.3 — rozhodnuté POUŽIŤ ho, nie len nechať ako
   štrukturálny/povinný stĺpec bez efektu). Skutočné hodnoty v exporte: "0"
@@ -67,7 +94,10 @@ paths:
   Kontrola beží PRED textovými značkami, takže text „Vypredané" vypnutý
   variant nestiahne späť medzi kandidátov. Nepretrváva vo `variant`
   tabuľke — ovplyvňuje len odvodenie `state` pri importe, žiadny ďalší
-  konzument ho po importe nepotrebuje.
+  konzument ho po importe nepotrebuje (restock preto kotvou na
+  `state=out_of_stock` skrytú veľkosť nikdy nezapne). Od 3. 12. 2026 je
+  skrytá veľkosť = „Predaj skončil" (rozhodnutie D-0233) a stavový zápis z
+  Párovania ju tak aj zapisuje (`variantVisibility` 0, stredná 1).
 - **Brána prijatia (`validation.ts`) je to, čo drží #277, #281 a #286 mimo.** Kontroluje
   v poradí: neprázdnosť a minimálnu veľkosť, prítomnosť povinných STĹPCOV (vrátane
   `guid` od review task-5-fix-1 — identita produktu, odmietne sa rovnako ako
@@ -232,9 +262,15 @@ paths:
   (`orders/effective-supplier-link.ts`, `(?n)` riadkový režim) MUSÍ ostať
   zhodný, inak sa rozíde kľúč `supplier_stock.link`. Zápis späť do Shoptetu
   (`select-changes.ts`, `select-variant-links.ts`) posiela CELÚ poznámku
-  produktu, v ktorej `setSupplierLinkInNote` zmení LEN riadok s odkazom
-  (bez neho odkaz pripojí na nový riadok na koniec) — nikdy holý odkaz,
-  ktorý by zvyšok poznámky zmazal.
+  produktu (`products.internalNote` z posledného importu), v ktorej
+  `setSupplierLinkInNote` nahradí LEN PRVÝ odkaz v zmysle `extractSupplierLink`
+  (riadok s holým odkazom, inak prvý odkaz kdekoľvek) — bežné tvary
+  `<URL> AGENT|2026-12-03` (7 160 riadkov exportu 3. 12. 2026) si značku
+  nechajú; bez odkazu sa odkaz vloží na ZAČIATOK (`<URL> <pôvodný text>`,
+  napr. `tthunt.sk AGENT|2026-12-03`, 2 157 riadkov). Nikdy holý odkaz, ktorý
+  by zvyšok poznámky zmazal. Známe obmedzenie: poznámka je z posledného
+  hodinového importu — ručná zmena v Shoptete medzi importom a zápisom sa
+  prepíše.
 - **Orezávanie koncovej interpunkcie z extrahovanej URL (`supplier-link.ts`)
   NESMIE orezať zatváraciu zátvorku naslepo — tá môže byť SÚČASŤOU samotnej
   URL** (issue 72: `https://shop.example.com/a_(b)` je reálny tvar URL, nie

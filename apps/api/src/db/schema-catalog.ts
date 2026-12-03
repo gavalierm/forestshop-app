@@ -154,6 +154,13 @@ export const variants = pgTable(
       .references(() => catalogSnapshots.id),
     // Variant, ktorý zmizol z exportu, sa NEMAŽE — len sa označí, odkedy chýba.
     missingSince: timestamp("missing_since", { withTimezone: true }),
+    // Veľkosť vypnutá ručne/inou cestou, nie podľa dodávateľa (rozhodnutie
+    // D-0232): katalógový import zistil pokles zásoby z > 0 na <= 0, kým
+    // dodávateľ mal platné potvrdenie dostupnosti `available`
+    // (`restock/manual-off.ts`). „Vypredané → Skladom" taký variant NEZAPNE a
+    // na Upozorneniach vznikne karta „posúď". Zruší sa, keď variant znova
+    // prejde do `sellable` (ručne alebo restockom).
+    manualOffAt: timestamp("manual_off_at", { withTimezone: true }),
   },
   (t) => [
     index("variant_product_idx").on(t.productKey),

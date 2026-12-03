@@ -1,6 +1,7 @@
 ---
 paths:
   - "apps/api/src/modules/shoptet-writeback/**"
+  - "apps/api/src/modules/shop-availability/**"
   - "apps/api/tests/shoptet-writeback-*.integration.test.ts"
   - "apps/api/tests/order-note-*.integration.test.ts"
   - "apps/api/tests/helpers/shoptet-fixture.ts"
@@ -402,3 +403,46 @@ paths:
   nezrozumiteľnom „locator.fill: Timeout". Predpona správy prežije IPC z dieťa
   procesu. Fixtúra: `startShoptetFixture({ blocked: true })`. Plné pravidlá:
   `.claude/rules/shoptet-http.md`.
+- **Do Shoptetu sa zapisujú LEN tri platné dostupnosti — Skladom, Momentálne
+  vypredané, Predaj skončil (obchod riadený zásobou od 3. 12. 2026).** Shoptet
+  pri CSV importe s NEZNÁMYM názvom dostupnosti založí NOVÚ dostupnosť (napr.
+  starý text „Vypredané" alebo „Predaj výrobku skončil" by vyrobil štvrtú a
+  piatu). Názvy, zásoby (predáva sa 999999, vypredané/ukončené 0) a tvar
+  riadkov (`availabilityWrite("selling" | "sold_out" | "sale_ended")`) má
+  JEDINÝ zdroj `shop-availability/states.ts`. **Poistka:** každý builder v
+  `csv.ts`, ktorý zapisuje texty dostupnosti (`buildRestockCsv`,
+  `buildStatesCsv`), volá cez `availabilityCells` `assertValidAvailabilityName` —
+  neplatný text VYHODÍ ešte pri skladaní súboru, nič sa nenahrá (fail-closed).
+  Round-trip test (`states.test.ts`): každý zapísaný stav `deriveVariantState`
+  pri ďalšom importe prečíta ako ten istý stav.
+- **Stavový zápis z Párovania (od 3. 12. 2026) posiela LEN stĺpce, ktoré pre
+  daný produkt mení — prázdna bunka by v Shoptete hodnotu vymazala.**
+  „📦 Nie je skladom" → pre každý NEukončený variant (`state ≠ discontinued`)
+  `code;pairCode;stock;availabilityInStock;availabilityOutOfStock` =
+  `0;Skladom;Momentálne vypredané`, BEZ `productVisibility` (predtým `visible`
+  zobrazilo aj produkt, ktorý majiteľ skryl); ukončené varianty sa nedotknú
+  (prepísal by sa im text „Predaj skončil"); produkt so všetkými živými
+  variantmi ukončenými nemá čo zapísať a označí sa hneď (`noopProductKeys`).
+  „🚫 Už sa nebude predávať" (rozhodnutie D-0233) → všetky živé varianty
+  `stock=0`, oba texty „Predaj skončil", `variantVisibility` 0 okrem PRESNE
+  JEDNEJ (strednej, `pickVisibleSaleEndedVariant`: číselné číselne, písmenové
+  XS < S < M < L < XL < XXL/2XL < 3XL…, inak podľa kódu, index
+  `floor((n-1)/2)`) s 1 — všetky skryté = stránka vráti HTTP 404;
+  `productVisibility=detailOnly` LEN keď je produkt dnes `visible`/`detailOnly`
+  (skrytý/blokovaný ostáva, stĺpec sa preň neposiela). Produkt bez variantov
+  (prázdny `pairCode`) `variantVisibility` nedostane. **Jedna hlavička na
+  súbor** → `groupStateRowsByColumns` rozdelí riadky podľa sady stĺpcov na
+  SAMOSTATNÉ importy (najviac 4: vypredané; ukončené s/bez `productVisibility`
+  × s/bez `variantVisibility`). Zvolené pred „hodnotou rovnou súčasnej", lebo
+  tá by do Shoptetu zapisovala hodinu starú viditeľnosť z DB a mohla prepísať
+  medzičasom zmenenú. Všetky riadky jedného produktu sú v jednej skupine →
+  `stateSyncedAt` sa označí po skupinách hneď po jej potvrdenom úspechu.
+  Mäkké zlyhanie skupiny (`{ok:false}`) ju neoznačí a pokračuje sa ďalšou
+  (otrávená skupina neblokuje ostatné, issue 465); tvrdé (výnimka — login,
+  blok Shoptetu) beh zastaví. `missing_since` filter (issue 465), dedup podľa
+  `code` aj `expectedRows` Log-overenie (po skupinách) ostávajú.
+- **`internalNote` sa pri zápise odkazu nikdy neprepisuje celý** —
+  `setSupplierLinkInNote` (`catalog/supplier-link.ts`) nahradí v poslednej
+  známej poznámke produktu LEN prvý odkaz (bez neho vloží odkaz na začiatok);
+  produktová aj split (per-veľkosť) cesta volajú tú istú funkciu nad
+  poznámkou PRODUKTU. Podrobne `.claude/rules/catalog.md`.

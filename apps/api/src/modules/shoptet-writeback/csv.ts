@@ -8,6 +8,7 @@
  * zmeniť" + párovacie stĺpce).
  */
 
+import { assertValidAvailabilityName } from "../shop-availability/states.js";
 import { csvSafe } from "./formula-guard.js";
 
 export interface WritebackRow {
@@ -81,79 +82,108 @@ export function buildWritebackCsv(rows: readonly WritebackRow[]): Buffer {
   return Buffer.from(bom + lines.join("\r\n") + "\r\n", "utf8");
 }
 
+// Texty dostupnosti idú do Shoptetu LEN cez tieto buildery a každý z nich
+// pred zápisom overí, že text je jeden z troch platných názvov
+// (`shop-availability/states.ts`). Neznámy názov by Shoptet pri importe
+// založil ako NOVÚ dostupnosť — builder preto vyhodí a nič sa nenahrá.
+function availabilityCells(row: { readonly stock: number; readonly availabilityInStock: string; readonly availabilityOutOfStock: string }): string[] {
+  assertValidAvailabilityName(row.availabilityInStock);
+  assertValidAvailabilityName(row.availabilityOutOfStock);
+  if (!Number.isInteger(row.stock)) throw new Error(`Neplatná zásoba „${String(row.stock)}" — musí byť celé číslo`);
+  return [String(row.stock), row.availabilityInStock, row.availabilityOutOfStock];
+}
+
 // issue 213: prepnutie vypredaného produktu späť na „Skladom". Vlastný tvar
 // riadku (iné stĺpce než odkaz na dodávateľa vyššie), ale ZÁMERNE v tomto
 // súbore a cez to isté `dataRowToLine` — ochrana proti CSV-injection
 // (`.claude/rules/shoptet-writeback.md`) platí pre KAŽDÚ cestu zápisu do
 // Shoptetu, nikdy sa stĺpce neskladajú mimo tohto modulu.
+//
+// Obchod riadený zásobou (3. 12. 2026): zapisuje sa kanonický riadok „predáva
+// sa" (`availabilityWrite("selling")` — zásoba 999999, Skladom / Momentálne
+// vypredané). `productVisibility` sa NEZAPISUJE — automatizácia vyberá len
+// `visible` produkty, stĺpec by len prepisoval existujúci stav. Pravidlo issue
+// 219 („zásoba sa nezapisuje") je historické: bez zásoby > 0 sa dnes produkt
+// kúpiť nedá.
 export interface RestockCsvRow {
   readonly code: string;
   readonly pairCode: string;
+  readonly stock: number;
   readonly availabilityInStock: string;
   readonly availabilityOutOfStock: string;
 }
 
-// `visible` je konštanta, nie vstup — automatizácia zapína LEN produkty,
-// ktoré už `visible` sú (`restock/queries.ts`), takže stĺpec len potvrdzuje
-// existujúci stav a nemôže odkryť nič, čo majiteľ skryl.
-// `stock` sa ZÁMERNE nezapisuje (issue 219). Majiteľ skladovú logistiku v
-// Shoptete nepoužíva — fiktívna zásoba by mu do obchodu vpísala číslo, ktoré
-// nikto neudržiava. Na zobrazenie „Skladom" nie je potrebná: oba texty
-// dostupnosti sa nastavujú naraz, takže je jedno, ktorý z nich Shoptet podľa
-// zásoby vyberie.
-const RESTOCK_HEADER = [
-  "code",
-  "pairCode",
-  "productVisibility",
-  "availabilityInStock",
-  "availabilityOutOfStock",
-] as const;
+const RESTOCK_HEADER = ["code", "pairCode", "stock", "availabilityInStock", "availabilityOutOfStock"] as const;
 
 export function buildRestockCsv(rows: readonly RestockCsvRow[]): Buffer {
   if (rows.length === 0) {
     throw new Error("buildRestockCsv: žiadne riadky na zápis — CSV sa nesmie nahrať prázdne");
   }
-  const lines = [
-    rowToLine(RESTOCK_HEADER),
-    ...rows.map((r) =>
-      dataRowToLine([r.code, r.pairCode, "visible", r.availabilityInStock, r.availabilityOutOfStock]),
-    ),
-  ];
-  const bom = "﻿";
+  const lines = [rowToLine(RESTOCK_HEADER), ...rows.map((r) => dataRowToLine([r.code, r.pairCode, ...availabilityCells(r)]))];
+  const bom = "\uFEFF";
   return Buffer.from(bom + lines.join("\r\n") + "\r\n", "utf8");
 }
 
 // issue 387 E7: stavový zápis (rozhodnutia "📦 Nie je skladom"/"🚫 Už sa
-// nebude predávať" z obrazovky Párovanie) — DRUHÝ, SAMOSTATNÝ CSV import,
-// nikdy kombinovaný s linkovým vyššie. Vlastný tvar riadku (stĺpce sú
-// DISJUNKTNÉ od `WritebackRow` — žiadny `internalNote`, takže existujúce
-// dodávateľské odkazy ostávajú nedotknuté), ale ZÁMERNE v tomto súbore a
-// cez to isté `dataRowToLine` — CSV-injection ochrana platí pre KAŽDÚ
-// cestu zápisu do Shoptetu.
+// nebude predávať" z obrazovky Párovanie) — SAMOSTATNÝ CSV import, nikdy
+// kombinovaný s linkovým vyššie. Stĺpce sú DISJUNKTNÉ od `WritebackRow` (žiadny
+// `internalNote`), ale ZÁMERNE v tomto súbore a cez to isté `dataRowToLine`.
+//
+// Riadok nesie LEN stĺpce, ktoré pre daný produkt meníme — Shoptet stĺpec
+// prítomný v súbore s prázdnou hodnotou PREPÍŠE (vymaže). Preto:
+//  - „Nie je skladom" → `stock;availabilityInStock;availabilityOutOfStock`
+//    (vypredané, `availabilityWrite("sold_out")`), BEZ `productVisibility`
+//    (predtým `visible` zobrazilo aj produkt, ktorý majiteľ skryl);
+//  - „Už sa nebude predávať" → navyše `variantVisibility` (0, stredná veľkosť
+//    1) a `productVisibility=detailOnly` LEN pri produkte, ktorý je dnes
+//    `visible`/`detailOnly` (skrytý/blokovaný ostáva, stĺpec sa preň neposiela).
+// Riadky s rôznou sadou stĺpcov nemôžu byť v jednom súbore (jedna hlavička) —
+// `groupStateRowsByColumns` ich rozdelí na samostatné importy
+// (`run-state-writeback.ts`).
 export type StateWritebackStatus = "unavailable" | "discontinued";
 
 export interface StateCsvRow {
+  /** Produkt riadku — nejde do CSV, slúži na označenie `stateSyncedAt` po úspechu. */
+  readonly productKey: string;
   readonly code: string;
   readonly pairCode: string;
   readonly status: StateWritebackStatus;
+  readonly stock: number;
+  readonly availabilityInStock: string;
+  readonly availabilityOutOfStock: string;
+  /** Len ukončený produkt s variantmi: "0" skrytá veľkosť, "1" jediná viditeľná (stredná). */
+  readonly variantVisibility?: "0" | "1";
+  /** Len ukončený produkt, ktorý je dnes `visible`/`detailOnly`. */
+  readonly productVisibility?: "detailOnly";
 }
 
-const STATE_HEADER = ["code", "pairCode", "productVisibility", "stock", "availabilityInStock", "availabilityOutOfStock"] as const;
+const STATE_BASE_HEADER = ["code", "pairCode"] as const;
+const STATE_AVAILABILITY_HEADER = ["stock", "availabilityInStock", "availabilityOutOfStock"] as const;
 
-// Mapovanie stavov — presne stará appka's zákon (`import_builder.py`'s
-// `state_rows`/`export_helpers.py`'s `_VYPREDANE`/`_SKONCIL`): unavailable →
-// visible/Vypredané (produkt ostáva viditeľný, môže sa neskôr prepnúť späť —
-// `.claude/rules/supplier-stock.md`'s restock automatika naň smie zareagovať),
-// discontinued → detailOnly/Predaj výrobku skončil (stránka ostáva kvôli
-// Google, ale restock ho už nikdy neprepne späť — `detailOnly` je mimo
-// `HIDDEN_VISIBILITIES`, ale AJ mimo `SELLABLE_VISIBILITY`). `stock` sa
-// nezapisuje (issue 219's dôvod platí rovnako — majiteľ zásobu neudržiava),
-// oba dostupnostné texty sa zapisujú NARAZ (issue 219).
-const STATE_VISIBILITY: Record<StateWritebackStatus, string> = { unavailable: "visible", discontinued: "detailOnly" };
-const STATE_AVAILABILITY_TEXT: Record<StateWritebackStatus, string> = {
-  unavailable: "Vypredané",
-  discontinued: "Predaj výrobku skončil",
-};
+/** Stĺpce, ktoré riadok zapisuje — rovnaké poradie ako v hlavičke CSV. */
+export function stateCsvColumns(row: StateCsvRow): readonly string[] {
+  return [
+    ...STATE_BASE_HEADER,
+    ...(row.productVisibility === undefined ? [] : ["productVisibility"]),
+    ...(row.variantVisibility === undefined ? [] : ["variantVisibility"]),
+    ...STATE_AVAILABILITY_HEADER,
+  ];
+}
+
+/**
+ * Rozdelí riadky podľa sady stĺpcov (poradie skupín aj riadkov v nich podľa
+ * prvého výskytu). Každá skupina je jeden samostatný import do Shoptetu.
+ */
+export function groupStateRowsByColumns(rows: readonly StateCsvRow[]): readonly (readonly StateCsvRow[])[] {
+  const groups = new Map<string, StateCsvRow[]>();
+  for (const row of rows) {
+    const key = stateCsvColumns(row).join(";");
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [row]);
+    else group.push(row);
+  }
+  return [...groups.values()];
+}
 
 /**
  * Dedup podľa `code`, PRVÝ výskyt vyhráva — stará appka's zákon ("Each code
@@ -175,18 +205,29 @@ export function dedupeStateRowsByCode(rows: readonly StateCsvRow[]): readonly St
   });
 }
 
+/** Jeden import: všetky riadky musia mať tú istú sadu stĺpcov (`groupStateRowsByColumns`). */
 export function buildStatesCsv(rows: readonly StateCsvRow[]): Buffer {
-  if (rows.length === 0) {
+  const deduped = dedupeStateRowsByCode(rows);
+  const first = deduped[0];
+  if (first === undefined) {
     throw new Error("buildStatesCsv: žiadne riadky na zápis — CSV sa nesmie nahrať prázdne");
   }
-  const deduped = dedupeStateRowsByCode(rows);
+  const header = stateCsvColumns(first);
   const lines = [
-    rowToLine(STATE_HEADER),
+    rowToLine(header),
     ...deduped.map((r) => {
-      const text = STATE_AVAILABILITY_TEXT[r.status];
-      return dataRowToLine([r.code, r.pairCode, STATE_VISIBILITY[r.status], "0", text, text]);
+      if (stateCsvColumns(r).join(";") !== header.join(";")) {
+        throw new Error("buildStatesCsv: riadky s rôznymi stĺpcami — rozdeľ ich cez groupStateRowsByColumns");
+      }
+      return dataRowToLine([
+        r.code,
+        r.pairCode,
+        ...(r.productVisibility === undefined ? [] : [r.productVisibility]),
+        ...(r.variantVisibility === undefined ? [] : [r.variantVisibility]),
+        ...availabilityCells(r),
+      ]);
     }),
   ];
-  const bom = "﻿";
+  const bom = "\uFEFF";
   return Buffer.from(bom + lines.join("\r\n") + "\r\n", "utf8");
 }

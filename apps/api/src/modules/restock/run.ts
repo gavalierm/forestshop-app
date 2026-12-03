@@ -10,8 +10,8 @@ import { restockEvents, restockSettings } from "../../db/schema.js";
 import type { ShoptetImportConfig } from "../shoptet-writeback/config.js";
 import { buildRestockCsv } from "../shoptet-writeback/csv.js";
 import { runShoptetImportIsolated } from "../shoptet-writeback/playwright-import.js";
+import { availabilityWrite } from "../shop-availability/states.js";
 import {
-  AVAILABILITY_IN_STOCK_TEXT,
   MAX_PER_RUN,
   RESTOCK_RUN_LOCK_KEY,
   RESTOCK_SETTINGS_ID,
@@ -64,17 +64,13 @@ export async function runRestockLocked(options: RunRestockOptions): Promise<Rest
   const { picked, overLimit } = await selectRestockCandidates(db, now, limit);
   if (picked.length === 0) return { status: "nothing_to_do", overLimit: 0 };
 
-  // OBIDVE polia dostupnosti naraz — Shoptet vyberá jedno z nich podľa zásoby,
-  // takže zápis len do jedného by nechal zákazníkovi svietiť to druhé (overené
-  // v ostrej prevádzke starej appky 14. 7. 2026). Zásoba sa zámerne nezapisuje
-  // vôbec (issue 219) — majiteľ ju v Shoptete neudržiava.
+  // Kanonický riadok „predáva sa" (`shop-availability/states.ts`): zásoba
+  // 999999 + Skladom / Momentálne vypredané. Obchod je od 3. 12. 2026 riadený
+  // zásobou — bez zásoby > 0 sa produkt kúpiť nedá, takže pravidlo issue 219
+  // („zásoba sa nezapisuje") je historické. Nič iné sa nezapisuje.
+  const selling = availabilityWrite("selling");
   const csv = buildRestockCsv(
-    picked.map((candidate) => ({
-      code: candidate.variantCode,
-      pairCode: candidate.pairCode ?? "",
-      availabilityInStock: AVAILABILITY_IN_STOCK_TEXT,
-      availabilityOutOfStock: AVAILABILITY_IN_STOCK_TEXT,
-    })),
+    picked.map((candidate) => ({ code: candidate.variantCode, pairCode: candidate.pairCode ?? "", ...selling })),
   );
 
   const outcome = await importToShoptet({ config, csv, expectedRows: picked.length });

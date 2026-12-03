@@ -4,7 +4,7 @@
 // e-shope produkt, ktorý majiteľ vedome vypol. Preto sa každá podmienka
 // kontroluje pozitívne (musí platiť), nikdy sa nič nepredpokladá.
 
-import { and, asc, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { pairingDecisions, pairingVariantLinks, products, productSupplierLinkOverrides, restockEvents, shopProductUrl, supplierStock, variants } from "../../db/schema.js";
 import { PREORDER_MARKERS } from "../catalog/availability.js";
@@ -68,6 +68,36 @@ export interface RestockWaitingPage {
 const NO_SUPPLIER_LABEL = "(bez dodávateľa)";
 
 /**
+ * Riadok `supplier_stock` patriaci variantu: efektívny odkaz (issue 565 —
+ * `effectiveSupplierLinkSql`, JEDINÁ definícia na SQL strane) a buď VLASTNÁ
+ * veľkosť variantu, alebo plošný riadok (prázdny `size_label`, issue 224).
+ * Dotaz musí mať v JOIN zozname PRED týmto `innerJoin`-om
+ * `pairing_variant_link`, `pairing_decision` aj
+ * `product_supplier_link_override` (fragment na ne odkazuje). Zdieľa ho
+ * výber kandidátov aj značka ručného vypnutia (`manual-off.ts`).
+ */
+export const supplierStockOfVariant: SQL = and(
+  eq(supplierStock.link, effectiveSupplierLinkSql),
+  or(eq(supplierStock.sizeLabel, sql<string>`coalesce(${variants.sizeLabel}, '')`), eq(supplierStock.sizeLabel, "")),
+) as SQL;
+
+/**
+ * Dodávateľ potvrdene má tovar: ÚSPEŠNÁ kontrola (`ok`), dostupnosť
+ * `available` a potvrdenie nie staršie než `CONFIRMATION_MAX_AGE_HOURS` k
+ * času `now`. `unknown` ani zlyhaná kontrola sa nikdy nerátajú.
+ */
+export function supplierConfirmedAvailable(now: Date): SQL {
+  const oldestAcceptable = new Date(now.getTime() - CONFIRMATION_MAX_AGE_HOURS * 3_600_000);
+  return and(
+    eq(supplierStock.ok, true),
+    eq(supplierStock.availability, "available"),
+    sql`${supplierStock.confirmedAt} is not null`,
+    sql`${supplierStock.confirmedAt} >= ${oldestAcceptable}`,
+    sql`${supplierStock.confirmedAt} <= ${now}`,
+  ) as SQL;
+}
+
+/**
  * Kandidát musí spĺňať VŠETKO naraz:
  *  - náš stav je `out_of_stock` (vypredané) ALEBO predobjednávka (issue 526:
  *    `sellable` + `availability_text` obsahuje „Predobjednávka") — už bežne
@@ -78,6 +108,12 @@ const NO_SUPPLIER_LABEL = "(bez dodávateľa)";
  *    je vedomé „nepredávať" a nikdy sa neprebíja;
  *  - variant nechýba z exportu (`missing_since IS NULL`) — zapnúť niečo, čo
  *    Shoptet už nevidí, nedáva zmysel;
+ *  - variant NIE JE ručne vypnutý (`manual_off_at IS NULL`, rozhodnutie
+ *    D-0232): zásoba mu klesla na 0, kým ho dodávateľ potvrdene mal — vypol ho
+ *    človek alebo iná cesta, nie dodávateľ, takže ho automatika nezapne
+ *    (namiesto toho je karta na Upozorneniach, `manual-off.ts`). Skrytá
+ *    veľkosť (`variantVisibility` 0 = predaj skončil) je `discontinued`,
+ *    takže ju vylúči už kotva na `state`;
  *  - dodávateľská linka má ÚSPEŠNÚ kontrolu (`ok`), dostupnosť `available`
  *    a potvrdenie nie staršie než `CONFIRMATION_MAX_AGE_HOURS`;
  *  - IBA pre VYPREDANÚ vetvu: Shoptetov VLASTNÝ feed pre porovnávače (issue
@@ -98,8 +134,6 @@ const NO_SUPPLIER_LABEL = "(bez dodávateľa)";
  * duplicitnom kóde a katalóg obsahuje produkty zdieľajúce kódy variantov.
  */
 async function allRestockCandidates(db: Database, now: Date): Promise<readonly RestockCandidate[]> {
-  const oldestAcceptable = new Date(now.getTime() - CONFIRMATION_MAX_AGE_HOURS * 3_600_000);
-
   // issue 565: efektívny odkaz má JEDINÚ definíciu na SQL strane —
   // `effectiveSupplierLinkSql` (`orders/effective-supplier-link.ts`), zhodnú s
   // `collectSupplierLinks` (`supplier-stock/links.ts`) aj `resolveEffectiveSupplierLink`.
@@ -108,8 +142,8 @@ async function allRestockCandidates(db: Database, now: Date): Promise<readonly R
   // produkt s override odkazom (Vyhľadať, issue 239/240) sa scrapoval, ale reštok
   // ho pri JOINe `supplier_stock.link = link` nikdy nenašiel. Fragment odkazuje na
   // `product_supplier_link_override`/`pairing_variant_link`/`pairing_decision`,
-  // preto sú tie tabuľky v JOIN zozname nižšie PRED `supplier_stock` innerJoinom.
-  const link = effectiveSupplierLinkSql;
+  // preto sú tie tabuľky v JOIN zozname nižšie PRED `supplier_stock` innerJoinom
+  // (`supplierStockOfVariant` vyššie).
 
   // issue 526: predobjednávkový produkt ostáva `sellable` (zákazník ho smie
   // objednať), ale automatizácia ho má sledovať rovnako ako vypredané. Marker
@@ -153,15 +187,15 @@ async function allRestockCandidates(db: Database, now: Date): Promise<readonly R
     .from(variants)
     .innerJoin(products, eq(variants.productKey, products.key))
     // issue 423 + 565: LEFT JOINy PRED `supplierStock` innerJoinom — jeho ON
-    // klauzula (`eq(supplierStock.link, link)`) referencuje `link`
-    // (`effectiveSupplierLinkSql`), ktorý referencuje tieto tabuľky
+    // klauzula (`supplierStockOfVariant`) referencuje
+    // `effectiveSupplierLinkSql`, ktorý referencuje tieto tabuľky
     // (`pairing_variant_link`, `pairing_decision`) a nižšie
     // `product_supplier_link_override`, takže musia byť v JOIN zozname skôr.
     .leftJoin(pairingVariantLinks, eq(pairingVariantLinks.code, variants.code))
     .leftJoin(pairingDecisions, eq(pairingDecisions.productKey, products.key))
     // issue 565: override odkaz (Vyhľadať → detail produktu, issue 239/240) je
     // druhá vetva `effectiveSupplierLinkSql` — musí byť v JOIN zozname PRED
-    // `supplier_stock` innerJoinom, ktorého ON klauzula `link` naň odkazuje. LEFT:
+    // `supplier_stock` innerJoinom, ktorého ON klauzula naň odkazuje. LEFT:
     // produkt bez override tak nevypadne, `coalesce` padne na `internal_note`.
     .leftJoin(productSupplierLinkOverrides, eq(productSupplierLinkOverrides.productKey, products.key))
     // issue 224: odkaz s pravidlom na veľkosti nesie VIAC riadkov naraz —
@@ -171,16 +205,7 @@ async function allRestockCandidates(db: Database, now: Date): Promise<readonly R
     // Tieto dve vetvy sa pre TEN ISTÝ odkaz nikdy nestretnú naraz — `run.ts`
     // pre každý odkaz zapíše VÝHRADNE jednu z týchto dvoch stratégií a
     // zvyšné riadky vymaže.
-    .innerJoin(
-      supplierStock,
-      and(
-        eq(supplierStock.link, link),
-        or(
-          eq(supplierStock.sizeLabel, sql<string>`coalesce(${variants.sizeLabel}, '')`),
-          eq(supplierStock.sizeLabel, ""),
-        ),
-      ),
-    )
+    .innerJoin(supplierStock, supplierStockOfVariant)
     // LEFT zámerne: variant bez záznamu vo feede NESMIE zo zoznamu vypadnúť —
     // majiteľ overuje presne tie riadky, ktoré by sa prepli, takže skrytý
     // riadok by znamenal prepnutie bez kontroly (trieda chyby z issue 219).
@@ -203,11 +228,8 @@ async function allRestockCandidates(db: Database, now: Date): Promise<readonly R
         ),
         eq(variants.productVisibility, SELLABLE_VISIBILITY),
         isNull(variants.missingSince),
-        eq(supplierStock.ok, true),
-        eq(supplierStock.availability, "available"),
-        sql`${supplierStock.confirmedAt} is not null`,
-        sql`${supplierStock.confirmedAt} >= ${oldestAcceptable}`,
-        sql`${supplierStock.confirmedAt} <= ${now}`,
+        isNull(variants.manualOffAt),
+        supplierConfirmedAvailable(now),
       ),
     )
     // Stabilné poradie: najstaršie potvrdenie prvé, potom podľa kódu — pri

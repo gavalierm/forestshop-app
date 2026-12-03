@@ -15,9 +15,10 @@ import {
 } from "../catalogApi.js";
 import { useLoadMore } from "../useLoadMore.js";
 
+// Rovnaké názvy ako tri platné dostupnosti v Shoptete (`shop-availability/states.ts`).
 const STATE_LABELS: Record<VariantSummary["state"], string> = {
   sellable: "Skladom",
-  out_of_stock: "Vypredané",
+  out_of_stock: "Momentálne vypredané",
   discontinued: "Predaj skončil",
 };
 
@@ -302,7 +303,7 @@ export function CatalogPage({
         >
           <option value="all">Všetky</option>
           <option value="sellable">Skladom</option>
-          <option value="out_of_stock">Vypredané</option>
+          <option value="out_of_stock">Momentálne vypredané</option>
           <option value="discontinued">Predaj skončil</option>
           <option value="missing">Chýbajúce</option>
         </select>
