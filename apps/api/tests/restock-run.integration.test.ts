@@ -294,6 +294,10 @@ describe("prepínanie Vypredané → Skladom", () => {
     await runRestock({ db, now: NOW, config: CONFIG, importToShoptet: capturingImport });
 
     expect(uploads).toEqual(["code;pairCode;stock;availabilityInStock;availabilityOutOfStock\r\nA9;;999999;Skladom;Momentálne vypredané\r\n"]);
+    // Zásoba aj v našej DB (stav ostáva na importe) — ďalší import tak zachytí
+    // pokles, ak niekto veľkosť hneď ručne vypne.
+    const [row] = await db.select({ stock: variants.stock, state: variants.state }).from(variants).where(eq(variants.code, "A9"));
+    expect(row).toEqual({ stock: 999999, state: "out_of_stock" });
   });
 
   // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: veľkosť, ktorú vypol niekto iný než dodávateľ, sa
@@ -368,6 +372,8 @@ describe("prepínanie Vypredané → Skladom", () => {
 
     expect(result).toMatchObject({ status: "failed", attempted: 1 });
     expect(await db.select().from(restockEvents)).toHaveLength(0);
+    const [row] = await db.select({ stock: variants.stock }).from(variants).where(eq(variants.code, "J1"));
+    expect(row?.stock).toBe(0);
   });
 
   // issue 217 — overovací zoznam pre majiteľa. Kľúčová vlastnosť: musí ukazovať

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import { afterEach, expect, it } from "vitest";
-import { productSupplierLinkOverrides, supplierStock, upozornenie, variants } from "../src/db/schema.js";
+import { pairingDecisions, productSupplierLinkOverrides, supplierStock, upozornenie, users, variants } from "../src/db/schema.js";
 import { ingestCatalog, type ExportFetcher } from "../src/modules/catalog/ingest.js";
 import { DEFAULT_SNAPSHOT_LIMITS } from "../src/modules/catalog/validation.js";
 import { selectRestockCandidates } from "../src/modules/restock/queries.js";
@@ -140,4 +140,102 @@ it("veľkosť vypnutá, hoci ju dodávateľ má: značka + karta, restock ju nez
   expect(await variant("4859/58")).toEqual({ state: "sellable", manualOffAt: null });
   const [card] = await db.select({ resolvedAt: upozornenie.resolvedAt }).from(upozornenie).where(eq(upozornenie.type, "velkost_vypnuta"));
   expect(card?.resolvedAt).toEqual(NOW3);
+});
+
+// Spoločná príprava pre ďalšie testy: čistá DB, import fixtúry, čítanie variantu.
+async function setup(): Promise<{
+  db: Awaited<ReturnType<typeof withCleanDb>>["db"];
+  ingest: (body: Buffer, now: Date) => Promise<void>;
+  variant: (code: string) => Promise<{ state: string; manualOffAt: Date | null } | undefined>;
+  card: (code: string) => Promise<{ resolvedAt: Date | null; details: string } | undefined>;
+}> {
+  const ctx = await withCleanDb();
+  close = ctx.close;
+  const { db } = ctx;
+  const dir = await mkdtemp(join(tmpdir(), "forestshop-raw-"));
+  rawDir = dir;
+  return {
+    db,
+    ingest: async (body, now) => {
+      const result = await ingestCatalog(db, { fetchExport: fetcherOf(body), now, rawDir: dir, limits: TEST_LIMITS });
+      expect(result.status).toBe("accepted");
+    },
+    variant: async (code) => {
+      const [row] = await db.select({ state: variants.state, manualOffAt: variants.manualOffAt }).from(variants).where(eq(variants.code, code));
+      return row;
+    },
+    card: async (code) => {
+      const [row] = await db
+        .select({ resolvedAt: upozornenie.resolvedAt, details: upozornenie.details })
+        .from(upozornenie)
+        .where(eq(upozornenie.dedupKey, `velkost-vypnuta:${code}`));
+      return row;
+    },
+  };
+}
+
+const SUPPLIER_ROW = {
+  link: LINK,
+  host: "www.huntingshop.eu",
+  availabilityText: "skladom",
+  price: null,
+  source: "json_ld" as const,
+  ok: true,
+  error: null,
+  httpStatus: 200,
+  checkedAt: NOW1,
+  confirmedAt: new Date(NOW1.getTime() - 3_600_000),
+};
+
+const SELLING_58_60 = withField(withField(FIXTURE, "4859/58", "availabilityOutOfStock", "Momentálne vypredané"), "4859/60", "availabilityOutOfStock", "Momentálne vypredané");
+
+// Veľkosti vypnuté PRED nasadením nemajú pokles zásoby — prvý import po
+// nasadení ich raz označí podľa stavu (nad novým odvodením), ďalší už nie.
+it("východisko: prvý import po nasadení označí vypredanú veľkosť, ktorú dodávateľ má; len raz; ukončenie značku zruší", async () => {
+  const { db, ingest, variant, card } = await setup();
+  await db.insert(supplierStock).values([
+    { ...SUPPLIER_ROW, sizeLabel: "58", availability: "available" },
+    { ...SUPPLIER_ROW, sizeLabel: "60", availability: "unavailable" },
+  ]);
+  const soldOut = withField(withField(SELLING_58_60, "4859/58", "stock", "0"), "4859/60", "stock", "0");
+
+  await ingest(soldOut, NOW1);
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: NOW1 });
+  expect(await variant("4859/60")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  expect((await card("4859/58"))?.details).toContain("už pri nasadení");
+
+  // Dodávateľ má neskôr aj 60 — východisko sa NEZOPAKUJE (žiadny pokles
+  // zásoby), takže 60 ostáva kandidátom restocku, 58 nie.
+  await db.update(supplierStock).set({ availability: "available" }).where(eq(supplierStock.sizeLabel, "60"));
+  await ingest(withField(soldOut, "4859/46", "stock", "6"), NOW2);
+  expect(await variant("4859/60")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  expect(await card("4859/60")).toBeUndefined();
+  const { picked } = await selectRestockCandidates(db, NOW2);
+  expect(picked.map((c) => c.variantCode)).toContain("4859/60");
+  expect(picked.map((c) => c.variantCode)).not.toContain("4859/58");
+
+  // 58 skončil predaj (skrytá veľkosť) → značka preč, karta zatvorená.
+  await ingest(withField(withField(soldOut, "4859/46", "stock", "6"), "4859/58", "variantVisibility", "0"), NOW3);
+  expect(await variant("4859/58")).toEqual({ state: "discontinued", manualOffAt: null });
+  expect((await card("4859/58"))?.resolvedAt).toEqual(NOW3);
+});
+
+// Pokles zásoby po zápise „Nie je skladom" z Párovania je vlastné rozhodnutie
+// appky, nie ručné vypnutie — restock ho smie zapnúť ako doteraz.
+it("pokles zásoby produktu s rozhodnutím Párovania „Nie je skladom“ značku nevyrobí", async () => {
+  const { db, ingest, variant, card } = await setup();
+  await ingest(SELLING_58_60, NOW1);
+  await db.insert(supplierStock).values({ ...SUPPLIER_ROW, sizeLabel: "58", availability: "available", checkedAt: NOW2, confirmedAt: new Date(NOW2.getTime() - 3_600_000) });
+  const [user] = await db
+    .insert(users)
+    .values({ email: "rozhodca@forestshop.sk", passwordHash: "x", displayName: "Rozhodca", role: "manazer" })
+    .returning({ id: users.id });
+  const [row] = await db.select({ productKey: variants.productKey }).from(variants).where(eq(variants.code, "4859/58"));
+  if (user === undefined || row === undefined) throw new Error("príprava zlyhala");
+  await db.insert(pairingDecisions).values({ productKey: row.productKey, status: "unavailable", url: null, decidedBy: user.id, decidedAt: NOW1, updatedAt: NOW1 });
+
+  await ingest(withField(SELLING_58_60, "4859/58", "stock", "0"), NOW2);
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  expect(await card("4859/58")).toBeUndefined();
+  expect((await selectRestockCandidates(db, NOW2)).picked.map((c) => c.variantCode)).toContain("4859/58");
 });
