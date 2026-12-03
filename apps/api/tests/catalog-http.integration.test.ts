@@ -141,10 +141,10 @@ it("vráti prehľad katalógu", async () => {
   expect(await res.json()).toMatchObject({
     variantCount: 35,
     productCount: 8,
-    // issue 219: 40237/L má oba texty dostupnosti prázdne — prázdny text
-    // znamená predvolenú dostupnosť Shoptetu, nie vypredané, takže je predajný.
-    sellable: 7,
-    outOfStock: 1,
+    // Obchod riadený zásobou (3. 12. 2026): predajné sú len varianty so
+    // zásobou > 0 (4859/46, /58, /60), zvyšok neukončených je vypredaný.
+    sellable: 3,
+    outOfStock: 5,
     discontinued: 27,
     missing: 0,
     lastSnapshot: { verdict: "accepted", rowCount: 35 },
@@ -188,7 +188,7 @@ it("filtruje podľa stavu a stránkuje bez duplicít a preskočení", async () =
   const { app, cookie } = await boot({ role: "manazer", seed: true });
 
   const skladom = await app.request("/api/catalog/variants?state=sellable", { headers: { cookie } });
-  expect((await skladom.json()) as { total: number }).toMatchObject({ total: 7 });
+  expect((await skladom.json()) as { total: number }).toMatchObject({ total: 3 });
 
   // Referenčný, neostránkovaný zoznam (35 variantov sa zmestí do jednej strany
   // s pageSize=200) — voči nemu sa overuje, že strana 2 začína PRESNE tam, kde
@@ -252,9 +252,11 @@ it("filter 'missing' vráti len variant so zaznamenaným missingSince, nezávisl
 
   // Ostatné filtre zostávajú nedotknuté — "missing" nie je skutočná hodnota
   // stĺpca `state`, takže `state=sellable` naďalej vidí ten istý počet ako
-  // predtým (variant "40287" je "sellable", stále sa počíta tam AJ v "missing").
+  // predtým (variant "40287" je "out_of_stock", stále sa počíta tam AJ v "missing").
   const skladom = await app.request("/api/catalog/variants?state=sellable", { headers: { cookie } });
-  expect((await skladom.json()) as { total: number }).toMatchObject({ total: 7 });
+  expect((await skladom.json()) as { total: number }).toMatchObject({ total: 3 });
+  const vypredane = await app.request("/api/catalog/variants?state=out_of_stock", { headers: { cookie } });
+  expect((await vypredane.json()) as { total: number }).toMatchObject({ total: 5 });
 });
 
 it("vráti detail variantu a 404 pre neznámy kód", async () => {

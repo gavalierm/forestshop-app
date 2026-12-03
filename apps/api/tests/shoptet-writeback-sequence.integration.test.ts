@@ -187,4 +187,33 @@ describe("runShoptetWritebackSequence (end-to-end proti fixture)", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  // Riadky s rôznymi stĺpcami (vypredané vs. ukončené s variantVisibility a
+  // productVisibility) nemôžu byť v jednom súbore — idú ako dva importy a
+  // každá skupina sa označí po svojom potvrdenom úspechu.
+  it(
+    "state rows with different column sets go as SEPARATE imports, each product marked after its own success",
+    async () => {
+      await setStateWritebackEnabled(db, true, new Date("2026-01-01T00:00:00Z"));
+      await insertTestVariantForProduct(db, "P7", "P7", {});
+      await insertTestVariantForProduct(db, "P8", "P8/S", { pairCode: "8", sizeLabel: "S" });
+      await insertTestVariantForProduct(db, "P8", "P8/M", { pairCode: "8", sizeLabel: "M" });
+      const at = new Date("2026-01-01T00:00:00Z");
+      await db.insert(pairingDecisions).values([
+        { productKey: "P7", status: "unavailable", url: null, decidedBy: userId, decidedAt: at, updatedAt: at },
+        { productKey: "P8", status: "discontinued", url: null, decidedBy: userId, decidedAt: at, updatedAt: at },
+      ]);
+
+      const result = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-02-01T00:00:00Z"));
+      expect(result.state).toEqual({ status: "ok", productCount: 2, rowCount: 3 });
+      expect(fixture.logEntryCount()).toBe(3); // seed + 2 stavové importy (linkový nemá čo zapísať)
+
+      const decisions = await db.select({ productKey: pairingDecisions.productKey, v: pairingDecisions.stateSyncedAt }).from(pairingDecisions);
+      expect(decisions.map((d) => [d.productKey, d.v?.toISOString()]).sort()).toEqual([
+        ["P7", "2026-02-01T00:00:00.000Z"],
+        ["P8", "2026-02-01T00:00:00.000Z"],
+      ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
 });

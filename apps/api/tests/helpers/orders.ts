@@ -93,6 +93,10 @@ export async function insertTestVariantForProduct(
     // z CSV. Default null = živý variant, nemení žiadneho existujúceho
     // volajúceho (null aj undefined znamenajú „živý" rovnako).
     readonly missingSince?: Date | null;
+    // Stavový zápis z Párovania (3. 12. 2026) rozlišuje ukončené varianty a
+    // skrytý produkt — default ostáva predajný a viditeľný.
+    readonly state?: "sellable" | "out_of_stock" | "discontinued";
+    readonly productVisibility?: string;
   } = {},
 ): Promise<void> {
   const snapshotId = await insertTestSnapshot(db);
@@ -133,8 +137,8 @@ export async function insertTestVariantForProduct(
     availabilityInStockText: "Skladom",
     availabilityOutOfStockText: "Není skladem",
     availabilityText: "Skladom",
-    productVisibility: "visible",
-    state: "sellable",
+    productVisibility: options.productVisibility ?? "visible",
+    state: options.state ?? "sellable",
     firstSeenAt: new Date("2026-01-01T00:00:00Z"),
     lastSeenAt: new Date("2026-01-01T00:00:00Z"),
     lastSeenSnapshotId: snapshotId,

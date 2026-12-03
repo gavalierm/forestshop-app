@@ -1,0 +1,143 @@
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { eq } from "drizzle-orm";
+import { afterEach, expect, it } from "vitest";
+import { productSupplierLinkOverrides, supplierStock, upozornenie, variants } from "../src/db/schema.js";
+import { ingestCatalog, type ExportFetcher } from "../src/modules/catalog/ingest.js";
+import { DEFAULT_SNAPSHOT_LIMITS } from "../src/modules/catalog/validation.js";
+import { selectRestockCandidates } from "../src/modules/restock/queries.js";
+import { withCleanDb } from "./helpers/db.js";
+
+// Rozhodnutie D-0232: veľkosť, ktorej zásoba klesla na 0, kým ju dodávateľ
+// potvrdene mal, vypol niekto iný než dodávateľ — restock ju nezapne a
+// Upozornenia ju nahlásia. Celá cesta beží cez skutočný katalógový import
+// fixtúry (`restock/manual-off.ts` sa volá z jeho transakcie).
+
+const FIXTURE = readFileSync(
+  fileURLToPath(new URL("../src/modules/catalog/fixtures/shoptet-sample.csv", import.meta.url)),
+);
+const TEST_LIMITS = { ...DEFAULT_SNAPSHOT_LIMITS, minByteSize: 1_000, absoluteMinRows: 10 };
+
+const NOW1 = new Date("2026-12-03T08:20:00Z");
+const NOW2 = new Date("2026-12-03T09:20:00Z");
+const NOW3 = new Date("2026-12-03T10:20:00Z");
+// `internalNote` produktu 4859 vo fixtúre (veľkosti 46…60).
+const LINK = "https://www.huntingshop.eu/wild-t-green-nohavice";
+const FOREST_LINK = "https://dodavatel.example/forest-1003";
+const FOREST_KEY = "0a486205-d9e7-11e0-92ec-e1ef0b66e031";
+
+/**
+ * Nastaví jedno pole jedného záznamu fixtúry priamo v bajtoch (cp1250 → latin1
+ * je bajt-na-bajt, takže zvyšok súboru ostáva nedotknutý; „á"/„é" majú v oboch
+ * kódovaniach ten istý bajt). Hlavička je bez úvodzoviek, dátové polia sú
+ * všetky zacitované (`catalog.md`).
+ */
+function withField(csv: Buffer, code: string, column: string, value: string): Buffer {
+  const text = csv.toString("latin1");
+  const headerEnd = text.indexOf("\n");
+  const columnIndex = text.slice(0, headerEnd).replace(/\r$/, "").split(";").indexOf(column);
+  const start = text.indexOf(`\n"${code}";`) + 1;
+  if (columnIndex === -1 || start === 0) throw new Error(`Záznam ${code} alebo stĺpec ${column} sa nenašiel`);
+  const bounds = [start];
+  let inQuotes = false;
+  let i = start;
+  for (; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"') inQuotes = !inQuotes;
+    else if (!inQuotes && ch === ";") bounds.push(i + 1);
+    else if (!inQuotes && (ch === "\r" || ch === "\n")) break;
+  }
+  const from = bounds[columnIndex];
+  const to = bounds[columnIndex + 1];
+  if (from === undefined || to === undefined) throw new Error(`Záznam ${code} má menej polí, než čaká hlavička`);
+  return Buffer.from(`${text.slice(0, from)}"${value}";${text.slice(to)}`, "latin1");
+}
+
+let close: (() => Promise<void>) | undefined;
+let rawDir: string | undefined;
+
+afterEach(async () => {
+  if (close !== undefined) await close();
+  close = undefined;
+  if (rawDir !== undefined) await rm(rawDir, { recursive: true, force: true });
+  rawDir = undefined;
+});
+
+function fetcherOf(body: Buffer): ExportFetcher {
+  return () => Promise.resolve({ body, sourceLabel: "fixtúra" });
+}
+
+it("veľkosť vypnutá, hoci ju dodávateľ má: značka + karta, restock ju nezapne; návrat do predaja značku zruší a kartu zatvorí", async () => {
+  const ctx = await withCleanDb();
+  close = ctx.close;
+  const { db } = ctx;
+  rawDir = await mkdtemp(join(tmpdir(), "forestshop-raw-"));
+  const ingest = async (body: Buffer, now: Date): Promise<void> => {
+    const result = await ingestCatalog(db, { fetchExport: fetcherOf(body), now, rawDir: rawDir ?? "", limits: TEST_LIMITS });
+    expect(result.status).toBe("accepted");
+  };
+  const variant = async (code: string): Promise<{ state: string; manualOffAt: Date | null } | undefined> => {
+    const [row] = await db.select({ state: variants.state, manualOffAt: variants.manualOffAt }).from(variants).where(eq(variants.code, code));
+    return row;
+  };
+
+  // Veľkosti 58 a 60 v tvare obchodu riadeného zásobou: text pri vypredaní
+  // „Momentálne vypredané" (vo fixtúre je historické „Predaj výrobku skončil").
+  const base = withField(withField(FIXTURE, "4859/58", "availabilityOutOfStock", "Momentálne vypredané"), "4859/60", "availabilityOutOfStock", "Momentálne vypredané");
+
+  // Import 1: 4859/58 a 4859/60 majú zásobu 5 → predávajú sa.
+  await ingest(base, NOW1);
+  expect(await variant("4859/58")).toEqual({ state: "sellable", manualOffAt: null });
+
+  // Dodávateľ: veľkosť 58 potvrdene má, veľkosť 60 nie.
+  const supplierRow = {
+    link: LINK,
+    host: "www.huntingshop.eu",
+    availabilityText: "skladom",
+    price: null,
+    source: "json_ld" as const,
+    ok: true,
+    error: null,
+    httpStatus: 200,
+    checkedAt: NOW2,
+    confirmedAt: new Date(NOW2.getTime() - 3_600_000),
+  };
+  await db.insert(supplierStock).values([
+    { ...supplierRow, sizeLabel: "58", availability: "available" },
+    { ...supplierRow, sizeLabel: "60", availability: "unavailable" },
+  ]);
+  // Ochrana pred hromadným označením po zmene odvodenia stavu: 40237/XXL má vo
+  // fixtúre zásobu -8 v oboch importoch. Starý stav `sellable` (pravidlo issue
+  // 219) sa nesmie brať ako pokles zásoby, aj keď ho dodávateľ potvrdene má.
+  await db.update(variants).set({ state: "sellable" }).where(eq(variants.code, "40237/XXL"));
+  await db.insert(productSupplierLinkOverrides).values({ productKey: FOREST_KEY, url: FOREST_LINK, updatedAt: NOW1 });
+  await db.insert(supplierStock).values({ ...supplierRow, link: FOREST_LINK, host: "dodavatel.example", sizeLabel: "", availability: "available" });
+
+  // Import 2: zásoba 58 aj 60 klesla na 0.
+  const dropped = withField(withField(base, "4859/58", "stock", "0"), "4859/60", "stock", "0");
+  await ingest(dropped, NOW2);
+
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: NOW2 });
+  expect(await variant("4859/60")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  expect(await variant("40237/XXL")).toEqual({ state: "out_of_stock", manualOffAt: null });
+
+  const cards = await db.select().from(upozornenie).where(eq(upozornenie.type, "velkost_vypnuta"));
+  expect(cards).toHaveLength(1);
+  expect(cards[0]).toMatchObject({ dedupKey: "velkost-vypnuta:4859/58", source: "appka", link: LINK, resolvedAt: null });
+
+  // Dodávateľ má neskôr aj 60 → restock zapne 60 (vypnutie podľa dodávateľa),
+  // nikdy nie ručne vypnutú 58.
+  await db.update(supplierStock).set({ availability: "available" }).where(eq(supplierStock.sizeLabel, "60"));
+  const { picked } = await selectRestockCandidates(db, NOW2);
+  expect(picked.map((c) => c.variantCode)).toContain("4859/60");
+  expect(picked.map((c) => c.variantCode)).not.toContain("4859/58");
+
+  // Import 3: 58 znova predáva (ručne v Shoptete) → značka preč, karta zatvorená.
+  await ingest(withField(dropped, "4859/58", "stock", "999999"), NOW3);
+  expect(await variant("4859/58")).toEqual({ state: "sellable", manualOffAt: null });
+  const [card] = await db.select({ resolvedAt: upozornenie.resolvedAt }).from(upozornenie).where(eq(upozornenie.type, "velkost_vypnuta"));
+  expect(card?.resolvedAt).toEqual(NOW3);
+});

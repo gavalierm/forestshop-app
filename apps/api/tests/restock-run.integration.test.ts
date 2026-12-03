@@ -67,6 +67,8 @@ describe("prepínanie Vypredané → Skladom", () => {
       // issue 526: predobjednávka sa odlíši textom dostupnosti, nie stavom —
       // predvolený „Vypredané" ostáva pre existujúce testy.
       readonly availabilityText?: string;
+      // Rozhodnutie D-0232: ručne vypnutá veľkosť (`restock/manual-off.ts`).
+      readonly manualOffAt?: Date | null;
     } = {},
   ): Promise<void> => {
     const productKey = over.productKey ?? `prod-${code}`;
@@ -95,6 +97,7 @@ describe("prepínanie Vypredané → Skladom", () => {
       productVisibility: over.productVisibility ?? "visible",
       state: over.state ?? "out_of_stock",
       missingSince: over.missingSince ?? null,
+      manualOffAt: over.manualOffAt ?? null,
       firstSeenAt: NOW,
       lastSeenAt: NOW,
       lastSeenSnapshotId: snapshotId,
@@ -275,6 +278,33 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedVariant("P8", { state: "sellable", availabilityText: "Předobjednávka" });
 
     expect((await selectRestockCandidates(db, NOW)).picked.map((c) => c.variantCode)).toEqual(["P8"]);
+  });
+
+  // Obchod riadený zásobou (3. 12. 2026): kanonický riadok „predáva sa" a nič
+  // iné — žiadne productVisibility (automatika vyberá len `visible`).
+  it("zapíše zásobu 999999 a texty Skladom / Momentálne vypredané, nič iné", async () => {
+    await seedSupplierStock();
+    await seedVariant("A9");
+    const uploads: string[] = [];
+    const capturingImport = vi.fn((input: { readonly csv: Buffer }) => {
+      uploads.push(input.csv.toString("utf8").replace(/^\uFEFF/, ""));
+      return Promise.resolve({ ok: true as const, processed: 1, updated: 1, failed: 0, errorDetail: null, rawResultText: "OK" });
+    });
+
+    await runRestock({ db, now: NOW, config: CONFIG, importToShoptet: capturingImport });
+
+    expect(uploads).toEqual(["code;pairCode;stock;availabilityInStock;availabilityOutOfStock\r\nA9;;999999;Skladom;Momentálne vypredané\r\n"]);
+  });
+
+  // Rozhodnutie D-0232: veľkosť, ktorú vypol niekto iný než dodávateľ, sa
+  // nezapne — ani v behu, ani v overovacom zozname (spoločná allRestockCandidates).
+  it("nezapne ručne vypnutú veľkosť ani ju neukáže v overovacom zozname", async () => {
+    await seedSupplierStock();
+    await seedVariant("M1", { manualOffAt: new Date(NOW.getTime() - 7_200_000) });
+    await seedVariant("M2");
+
+    expect((await selectRestockCandidates(db, NOW)).picked.map((c) => c.variantCode)).toEqual(["M2"]);
+    expect((await listRestockWaiting(db, NOW, { limit: 50, offset: 0 })).rows.map((r) => r.variantCode)).toEqual(["M2"]);
   });
 
   it("neprepne variant, ktorý zmizol z exportu", async () => {

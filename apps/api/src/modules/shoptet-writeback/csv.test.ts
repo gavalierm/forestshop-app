@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { buildRestockCsv, buildStatesCsv, buildWritebackCsv, dedupeStateRowsByCode, dedupeWritebackRowsByCode } from "./csv.js";
+import { availabilityWrite } from "../shop-availability/states.js";
+import {
+  buildRestockCsv,
+  buildStatesCsv,
+  buildWritebackCsv,
+  dedupeStateRowsByCode,
+  dedupeWritebackRowsByCode,
+  groupStateRowsByColumns,
+} from "./csv.js";
 
 describe("buildWritebackCsv", () => {
   it("has the canonical Shoptet import header + BOM + CRLF + ';' delimiter", () => {
@@ -58,52 +66,75 @@ describe("buildWritebackCsv", () => {
   });
 });
 
-// issue 219: majiteľ v Shoptete nepoužíva skladovú logistiku, takže zápis
-// fiktívnej zásoby by mu do obchodu vpísal číslo, ktoré nikto neudržiava.
-// Prepnutie na „Skladom" ho nepotrebuje — oba texty dostupnosti sa zapisujú
-// naraz, takže je jedno, ktorý z nich Shoptet podľa zásoby vyberie.
+const SELLING = availabilityWrite("selling");
+const SOLD_OUT = availabilityWrite("sold_out");
+const SALE_ENDED = availabilityWrite("sale_ended");
+
+// Obchod riadený zásobou (3. 12. 2026): „predáva sa" = zásoba 999999 +
+// Skladom / Momentálne vypredané. `productVisibility` sa nezapisuje.
 describe("buildRestockCsv", () => {
-  it("zapisuje obidva texty dostupnosti a ŽIADNU zásobu", () => {
-    const csv = buildRestockCsv([
-      { code: "A1", pairCode: "77", availabilityInStock: "Skladom", availabilityOutOfStock: "Skladom" },
-    ]);
+  it("zapisuje kanonický riadok „predáva sa“ a nič iné (žiadne productVisibility)", () => {
+    const csv = buildRestockCsv([{ code: "A1", pairCode: "77", ...SELLING }]);
     const lines = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
-    expect(lines[0]).toBe("code;pairCode;productVisibility;availabilityInStock;availabilityOutOfStock");
-    expect(lines[1]).toBe("A1;77;visible;Skladom;Skladom");
+    expect(lines[0]).toBe("code;pairCode;stock;availabilityInStock;availabilityOutOfStock");
+    expect(lines[1]).toBe("A1;77;999999;Skladom;Momentálne vypredané");
   });
 
   it("odmietne prázdny zoznam — prázdny import do Shoptetu sa nikdy nenahráva", () => {
     expect(() => buildRestockCsv([])).toThrow(/žiadne riadky/);
   });
+
+  // Shoptet by neznámy názov založil ako NOVÚ dostupnosť — fail-closed.
+  it("odmietne neplatný názov dostupnosti (napr. starý „Vypredané“) a nič nevyrobí", () => {
+    expect(() =>
+      buildRestockCsv([
+        { code: "A1", pairCode: "77", ...SELLING },
+        { code: "A2", pairCode: "77", stock: 999999, availabilityInStock: "Skladom", availabilityOutOfStock: "Vypredané" },
+      ]),
+    ).toThrow(/Neplatný názov dostupnosti/);
+  });
 });
 
-// issue 387 E7: stavový writeback — druhý, samostatný import (nikdy
-// kombinovaný s linkovým `buildWritebackCsv` vyššie). Mapovanie stavov +
-// stĺpce presne podľa starej appky (`import_builder.py`'s `state_rows`):
-// unavailable → visible/0/Vypredané, discontinued → detailOnly/0/Predaj
-// výrobku skončil. Stĺpce sú DISJUNKTNÉ od linkového CSV — žiadny
-// `internalNote`, takže existujúce dodávateľské odkazy ostávajú nedotknuté.
+// issue 387 E7: stavový writeback — samostatný import (nikdy kombinovaný s
+// linkovým `buildWritebackCsv` vyššie). Riadok nesie LEN stĺpce, ktoré pre
+// daný produkt meníme (prázdna hodnota by v Shoptete existujúcu vymazala).
 describe("buildStatesCsv", () => {
-  it("má stavovú hlavičku (disjunktnú od linkového CSV) + BOM + CRLF + ';' oddeľovač", () => {
-    const csv = buildStatesCsv([{ code: "123/S", pairCode: "456", status: "unavailable" }]);
+  it("„Nie je skladom“: vypredané (0 + Skladom/Momentálne vypredané), BEZ productVisibility + BOM + CRLF", () => {
+    const csv = buildStatesCsv([{ productKey: "P", code: "123/S", pairCode: "456", status: "unavailable", ...SOLD_OUT }]);
     const text = csv.toString("utf8");
     expect(text.charCodeAt(0)).toBe(0xfeff);
     const lines = text.slice(1).split("\r\n");
-    expect(lines[0]).toBe("code;pairCode;productVisibility;stock;availabilityInStock;availabilityOutOfStock");
-    expect(lines[1]).toBe("123/S;456;visible;0;Vypredané;Vypredané");
+    expect(lines[0]).toBe("code;pairCode;stock;availabilityInStock;availabilityOutOfStock");
+    expect(lines[1]).toBe("123/S;456;0;Skladom;Momentálne vypredané");
     expect(lines.at(-1)).toBe("");
   });
 
-  it("mapuje 'unavailable' na visible/0/Vypredané (oba dostupnostné texty rovnaké)", () => {
-    const csv = buildStatesCsv([{ code: "A", pairCode: "", status: "unavailable" }]);
+  it("„Už sa nebude predávať“: Predaj skončil, variantVisibility a productVisibility=detailOnly", () => {
+    const csv = buildStatesCsv([
+      { productKey: "P", code: "B/S", pairCode: "77", status: "discontinued", ...SALE_ENDED, productVisibility: "detailOnly", variantVisibility: "0" },
+      { productKey: "P", code: "B/M", pairCode: "77", status: "discontinued", ...SALE_ENDED, productVisibility: "detailOnly", variantVisibility: "1" },
+    ]);
     const rows = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
-    expect(rows[1]).toBe("A;;visible;0;Vypredané;Vypredané");
+    expect(rows).toEqual([
+      "code;pairCode;productVisibility;variantVisibility;stock;availabilityInStock;availabilityOutOfStock",
+      "B/S;77;detailOnly;0;0;Predaj skončil;Predaj skončil",
+      "B/M;77;detailOnly;1;0;Predaj skončil;Predaj skončil",
+    ]);
   });
 
-  it("mapuje 'discontinued' na detailOnly/0/Predaj výrobku skončil (oba texty rovnaké)", () => {
-    const csv = buildStatesCsv([{ code: "B", pairCode: "77", status: "discontinued" }]);
-    const rows = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
-    expect(rows[1]).toBe("B;77;detailOnly;0;Predaj výrobku skončil;Predaj výrobku skončil");
+  it("odmietne riadky s rôznymi stĺpcami v jednom súbore (jedna hlavička)", () => {
+    expect(() =>
+      buildStatesCsv([
+        { productKey: "P1", code: "A", pairCode: "", status: "unavailable", ...SOLD_OUT },
+        { productKey: "P2", code: "B", pairCode: "7", status: "discontinued", ...SALE_ENDED, variantVisibility: "1" },
+      ]),
+    ).toThrow(/rôznymi stĺpcami/);
+  });
+
+  it("odmietne neplatný názov dostupnosti — poistka proti založeniu novej dostupnosti", () => {
+    expect(() =>
+      buildStatesCsv([{ productKey: "P", code: "A", pairCode: "", status: "unavailable", stock: 0, availabilityInStock: "Skladom", availabilityOutOfStock: "Vypredané" }]),
+    ).toThrow(/Neplatný názov dostupnosti/);
   });
 
   it("odmietne prázdny zoznam — prázdny import do Shoptetu sa nikdy nenahráva", () => {
@@ -113,9 +144,9 @@ describe("buildStatesCsv", () => {
   // issue 153: rovnaká CSV-injection ochrana ako `buildWritebackCsv` —
   // `code`/`pairCode` prichádzajú z katalógového importu bez inej kontroly.
   it("neutralizuje bunku začínajúcu znakom vzorca v KTOROMKOĽVEK stĺpci", () => {
-    const csv = buildStatesCsv([{ code: "=SUM(A1:A9)", pairCode: "+1", status: "unavailable" }]);
+    const csv = buildStatesCsv([{ productKey: "P", code: "=SUM(A1:A9)", pairCode: "+1", status: "unavailable", ...SOLD_OUT }]);
     const rows = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
-    expect(rows[1]).toBe("'=SUM(A1:A9);'+1;visible;0;Vypredané;Vypredané");
+    expect(rows[1]).toBe("'=SUM(A1:A9);'+1;0;Skladom;Momentálne vypredané");
   });
 
   // Dedup podľa `code`, PRVÝ vyhráva — stará appka's zákon
@@ -123,18 +154,28 @@ describe("buildStatesCsv", () => {
   // import na duplicitnom kóde). V tejto appke je `variants.code` DB
   // primárny kľúč, takže skutočný duplikát je štrukturálne nedosiahnuteľný
   // pri korektnom volajúcom — táto funkcia je obranná vrstva navyše.
-  it("dedupuje podľa 'code' — prvý výskyt vyhráva, druhý (aj s iným stavom) sa zahodí", () => {
+  it("dedupuje podľa 'code' — prvý výskyt vyhráva, druhý sa zahodí", () => {
     const csv = buildStatesCsv([
-      { code: "DUP", pairCode: "1", status: "unavailable" },
-      { code: "DUP", pairCode: "2", status: "discontinued" },
-      { code: "OK", pairCode: "3", status: "discontinued" },
+      { productKey: "P", code: "DUP", pairCode: "1", status: "unavailable", ...SOLD_OUT },
+      { productKey: "P", code: "DUP", pairCode: "2", status: "unavailable", ...SOLD_OUT },
+      { productKey: "P", code: "OK", pairCode: "3", status: "unavailable", ...SOLD_OUT },
     ]);
     const rows = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
     expect(rows).toEqual([
-      "code;pairCode;productVisibility;stock;availabilityInStock;availabilityOutOfStock",
-      "DUP;1;visible;0;Vypredané;Vypredané",
-      "OK;3;detailOnly;0;Predaj výrobku skončil;Predaj výrobku skončil",
+      "code;pairCode;stock;availabilityInStock;availabilityOutOfStock",
+      "DUP;1;0;Skladom;Momentálne vypredané",
+      "OK;3;0;Skladom;Momentálne vypredané",
     ]);
+  });
+});
+
+describe("groupStateRowsByColumns", () => {
+  it("rozdelí riadky podľa sady stĺpcov, poradie podľa prvého výskytu", () => {
+    const a = { productKey: "P1", code: "A", pairCode: "", status: "unavailable" as const, ...SOLD_OUT };
+    const b = { productKey: "P2", code: "B/S", pairCode: "7", status: "discontinued" as const, ...SALE_ENDED, productVisibility: "detailOnly" as const, variantVisibility: "1" as const };
+    const c = { productKey: "P3", code: "C/S", pairCode: "8", status: "discontinued" as const, ...SALE_ENDED, variantVisibility: "1" as const };
+    const d = { productKey: "P4", code: "D", pairCode: "", status: "unavailable" as const, ...SOLD_OUT };
+    expect(groupStateRowsByColumns([a, b, c, d])).toEqual([[a, d], [b], [c]]);
   });
 });
 
@@ -165,19 +206,16 @@ describe("dedupeWritebackRowsByCode (issue 423)", () => {
 describe("dedupeStateRowsByCode", () => {
   it("necháva neduplicitné riadky bezo zmeny (rovnaký poradie)", () => {
     const rows = [
-      { code: "A", pairCode: "", status: "unavailable" as const },
-      { code: "B", pairCode: "", status: "discontinued" as const },
+      { productKey: "P", code: "A", pairCode: "", status: "unavailable" as const, ...SOLD_OUT },
+      { productKey: "P", code: "B", pairCode: "", status: "unavailable" as const, ...SOLD_OUT },
     ];
     expect(dedupeStateRowsByCode(rows)).toEqual(rows);
   });
 
   it("zahodí KAŽDÝ ďalší výskyt toho istého 'code', zachová prvý", () => {
-    const rows = [
-      { code: "X", pairCode: "1", status: "unavailable" as const },
-      { code: "X", pairCode: "2", status: "unavailable" as const },
-      { code: "X", pairCode: "3", status: "unavailable" as const },
-    ];
-    expect(dedupeStateRowsByCode(rows)).toEqual([{ code: "X", pairCode: "1", status: "unavailable" }]);
+    const first = { productKey: "P", code: "X", pairCode: "1", status: "unavailable" as const, ...SOLD_OUT };
+    const rows = [first, { ...first, pairCode: "2" }, { ...first, pairCode: "3" }];
+    expect(dedupeStateRowsByCode(rows)).toEqual([first]);
   });
 
   it("je no-op pre prázdny zoznam", () => {

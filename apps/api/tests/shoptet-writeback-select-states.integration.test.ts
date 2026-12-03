@@ -7,6 +7,9 @@ import { insertTestSnapshot } from "./helpers/catalog.js";
 import { withCleanDb } from "./helpers/db.js";
 import { insertTestVariantForProduct } from "./helpers/orders.js";
 
+const SOLD_OUT = { stock: 0, availabilityInStock: "Skladom", availabilityOutOfStock: "Momentálne vypredané" };
+const SALE_ENDED = { stock: 0, availabilityInStock: "Predaj skončil", availabilityOutOfStock: "Predaj skončil" };
+
 // issue 387 E7: mirror `shoptet-writeback-select.integration.test.ts` (issue
 // 122's `selectChangedSupplierLinks`), teraz nad `pairing_decision`'s
 // terminálne stavy (unavailable/discontinued) namiesto `product_supplier_
@@ -37,7 +40,7 @@ describe("selectChangedStateDecisions", () => {
     expect(result.rows).toEqual([]);
   });
 
-  it("emits ONE row per variant of a never-synced unavailable decision, mapping code+pairCode+status", async () => {
+  it("„Nie je skladom“: ONE vypredaný row per variant, never productVisibility", async () => {
     await insertTestVariantForProduct(db, "P1", "P1/S", { pairCode: "1001" });
     await insertTestVariantForProduct(db, "P1", "P1/M", { pairCode: "1002" });
     await db.insert(pairingDecisions).values({
@@ -54,13 +57,76 @@ describe("selectChangedStateDecisions", () => {
     expect(result.rows).toHaveLength(2);
     expect(result.rows).toEqual(
       expect.arrayContaining([
-        { code: "P1/S", pairCode: "1001", status: "unavailable" },
-        { code: "P1/M", pairCode: "1002", status: "unavailable" },
+        { productKey: "P1", code: "P1/S", pairCode: "1001", status: "unavailable", ...SOLD_OUT },
+        { productKey: "P1", code: "P1/M", pairCode: "1002", status: "unavailable", ...SOLD_OUT },
       ]),
     );
   });
 
-  it("emits a discontinued decision's variants with status 'discontinued'", async () => {
+  // Ukončený variant (skrytá veľkosť / Predaj skončil) sa nedotkne — inak by sa
+  // mu prepísal text „Predaj skončil".
+  it("„Nie je skladom“ skips already-discontinued variants; a product with only those is a no-op to mark", async () => {
+    await insertTestVariantForProduct(db, "PU", "PU/S", { pairCode: "1", state: "discontinued" });
+    await insertTestVariantForProduct(db, "PU", "PU/M", { pairCode: "1", state: "out_of_stock" });
+    await insertTestVariantForProduct(db, "PX", "PX/S", { pairCode: "2", state: "discontinued" });
+    await insertTestVariantForProduct(db, "PH", "PH", { state: "discontinued", productVisibility: "hidden" });
+    const at = new Date("2026-01-02T00:00:00Z");
+    await db.insert(pairingDecisions).values(
+      ["PU", "PX", "PH"].map((productKey) => ({ productKey, status: "unavailable" as const, url: null, decidedBy: userId, decidedAt: at, updatedAt: at })),
+    );
+
+    const result = await selectChangedStateDecisions(db);
+    expect(result.rows).toEqual([{ productKey: "PU", code: "PU/M", pairCode: "1", status: "unavailable", ...SOLD_OUT }]);
+    expect(result.productKeys).toEqual(["PU"]);
+    expect([...result.noopProductKeys].sort()).toEqual(["PH", "PX"]);
+  });
+
+  // Rozhodnutie D-0233: všetky veľkosti „Predaj skončil", skryté okrem PRESNE
+  // jednej (strednej), produkt detailOnly.
+  it("„Už sa nebude predávať“: Predaj skončil, only the middle size stays visible, product detailOnly", async () => {
+    for (const size of ["XL", "S", "L", "M", "3XL"]) {
+      await insertTestVariantForProduct(db, "PD", `PD/${size}`, { pairCode: "9", sizeLabel: size, state: size === "XL" ? "discontinued" : "out_of_stock" });
+    }
+    await db.insert(pairingDecisions).values({
+      productKey: "PD",
+      status: "discontinued",
+      url: null,
+      decidedBy: userId,
+      decidedAt: new Date("2026-01-02T00:00:00Z"),
+      updatedAt: new Date("2026-01-02T00:00:00Z"),
+    });
+
+    const result = await selectChangedStateDecisions(db);
+    const visible = result.rows.filter((r) => r.variantVisibility === "1").map((r) => r.code);
+    // S < M < L < XL < 3XL → stredná je L
+    expect(visible).toEqual(["PD/L"]);
+    expect(result.rows).toHaveLength(5);
+    for (const row of result.rows) {
+      expect(row).toMatchObject({ status: "discontinued", productVisibility: "detailOnly", ...SALE_ENDED });
+      expect(row.variantVisibility).toBe(row.code === "PD/L" ? "1" : "0");
+    }
+  });
+
+  it("„Už sa nebude predávať“ on a hidden product keeps its visibility (no productVisibility column)", async () => {
+    await insertTestVariantForProduct(db, "PHD", "PHD/S", { pairCode: "3", sizeLabel: "S", productVisibility: "hidden", state: "discontinued" });
+    await insertTestVariantForProduct(db, "PHD", "PHD/M", { pairCode: "3", sizeLabel: "M", productVisibility: "hidden", state: "discontinued" });
+    await db.insert(pairingDecisions).values({
+      productKey: "PHD",
+      status: "discontinued",
+      url: null,
+      decidedBy: userId,
+      decidedAt: new Date("2026-01-02T00:00:00Z"),
+      updatedAt: new Date("2026-01-02T00:00:00Z"),
+    });
+
+    const result = await selectChangedStateDecisions(db);
+    expect(result.rows).toEqual([
+      { productKey: "PHD", code: "PHD/M", pairCode: "3", status: "discontinued", ...SALE_ENDED, variantVisibility: "0" },
+      { productKey: "PHD", code: "PHD/S", pairCode: "3", status: "discontinued", ...SALE_ENDED, variantVisibility: "1" },
+    ]);
+  });
+
+  it("emits a discontinued product without variants (empty pairCode) without variantVisibility", async () => {
     await insertTestVariantForProduct(db, "P2", "P2", {});
     await db.insert(pairingDecisions).values({
       productKey: "P2",
@@ -72,7 +138,7 @@ describe("selectChangedStateDecisions", () => {
     });
 
     const result = await selectChangedStateDecisions(db);
-    expect(result.rows).toEqual([{ code: "P2", pairCode: "", status: "discontinued" }]);
+    expect(result.rows).toEqual([{ productKey: "P2", code: "P2", pairCode: "", status: "discontinued", ...SALE_ENDED, productVisibility: "detailOnly" }]);
   });
 
   it("excludes 'good'/'manual' decisions — those go through the existing internalNote path, never a stavová CSV riadok", async () => {
@@ -199,7 +265,10 @@ describe("selectChangedStateDecisions", () => {
     });
 
     const result = await selectChangedStateDecisions(db);
-    expect(result.rows).toEqual([{ code: "P465S/LIVE", pairCode: "7", status: "discontinued" }]);
+    // jediný živý variant je zároveň ten viditeľný (stredná zo živých)
+    expect(result.rows).toEqual([
+      { productKey: "P465S", code: "P465S/LIVE", pairCode: "7", status: "discontinued", ...SALE_ENDED, productVisibility: "detailOnly", variantVisibility: "1" },
+    ]);
     expect(result.rows.map((r) => r.code)).not.toContain("P465S/DEAD");
     // still owns a live variant → marked after a successful import
     expect(result.productKeys).toEqual(["P465S"]);

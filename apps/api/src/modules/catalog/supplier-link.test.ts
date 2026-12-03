@@ -158,30 +158,63 @@ describe("extractSupplierLink — odkaz na vlastnom riadku", () => {
 });
 
 describe("setSupplierLinkInNote", () => {
+  const NEW = "https://new.example/p";
+
   it("prázdna alebo null poznámka → iba odkaz", () => {
-    expect(setSupplierLinkInNote(null, "https://new.example/p")).toBe("https://new.example/p");
-    expect(setSupplierLinkInNote("  \n ", "https://new.example/p")).toBe("https://new.example/p");
+    expect(setSupplierLinkInNote(null, NEW)).toBe(NEW);
+    expect(setSupplierLinkInNote("  \n ", NEW)).toBe(NEW);
   });
 
   it("holý odkaz → nahradí sa", () => {
-    expect(setSupplierLinkInNote("https://old.example/p", "https://new.example/p")).toBe("https://new.example/p");
+    expect(setSupplierLinkInNote("https://old.example/p", NEW)).toBe(NEW);
+  });
+
+  // Tvary z exportu 3. 12. 2026 (7 160 + 2 157 riadkov) — značka agenta ostáva.
+  it("„<URL> AGENT|dátum“ → nahradí sa len odkaz, značka ostáva", () => {
+    const merged = setSupplierLinkInNote("https://www.huntingshop.eu/fairfax-fz-mikina AGENT|2026-12-03", NEW);
+    expect(merged).toBe("https://new.example/p AGENT|2026-12-03");
+    expect(extractSupplierLink(merged).url).toBe(NEW);
+  });
+
+  it("„tthunt.sk AGENT|dátum“ (bez odkazu) → odkaz sa vloží na začiatok, text ostáva", () => {
+    const merged = setSupplierLinkInNote("tthunt.sk AGENT|2026-12-03", NEW);
+    expect(merged).toBe("https://new.example/p tthunt.sk AGENT|2026-12-03");
+    expect(extractSupplierLink(merged).url).toBe(NEW);
+  });
+
+  it("text bez odkazu → odkaz sa vloží na začiatok", () => {
+    expect(setSupplierLinkInNote("Soxland", NEW)).toBe("https://new.example/p Soxland");
+  });
+
+  it("odkaz vo vete → nahradí sa na mieste, okolitý text ostáva", () => {
+    const merged = setSupplierLinkInNote("Dodávateľ: X - https://old.example/p\n\n", NEW);
+    expect(merged).toBe("Dodávateľ: X - https://new.example/p");
+    expect(extractSupplierLink(merged).url).toBe(NEW);
+  });
+
+  it("viac odkazov → nahradí sa len prvý", () => {
+    expect(setSupplierLinkInNote("https://a.example/1 alebo https://b.example/2", NEW)).toBe(
+      "https://new.example/p alebo https://b.example/2",
+    );
+  });
+
+  it("riadok s holým odkazom má prednosť (ten číta aj extractSupplierLink)", () => {
+    const merged = setSupplierLinkInNote("Pozri https://doc.example/x\nhttps://old.example/p\nKoniec", NEW);
+    expect(merged).toBe("Pozri https://doc.example/x\nhttps://new.example/p\nKoniec");
+    expect(extractSupplierLink(merged).url).toBe(NEW);
   });
 
   it("text okolo riadku s odkazom ostáva presne taký, aký bol", () => {
     const note = "Objednávať cez e-mail.\r\n\r\n  https://old.example/p  \r\n\r\nCena 12 €.";
-    expect(setSupplierLinkInNote(note, "https://new.example/p")).toBe(
-      "Objednávať cez e-mail.\r\n\r\nhttps://new.example/p\r\n\r\nCena 12 €.",
-    );
+    expect(setSupplierLinkInNote(note, NEW)).toBe("Objednávať cez e-mail.\r\n\r\n  https://new.example/p  \r\n\r\nCena 12 €.");
   });
 
-  it("odkaz vo vete sa nemení; nový odkaz ide na nový riadok na koniec a pri čítaní vyhrá", () => {
-    const merged = setSupplierLinkInNote("Dodávateľ: X - https://old.example/p\n\n", "https://new.example/p");
-    expect(merged).toBe("Dodávateľ: X - https://old.example/p\nhttps://new.example/p");
-    expect(extractSupplierLink(merged).url).toBe("https://new.example/p");
+  it("URL s medzerou na konci → výsledok bez koncovej medzery (import poznámku orezáva)", () => {
+    expect(setSupplierLinkInNote("https://old.example/p ", NEW)).toBe(NEW);
   });
 
-  it("text bez odkazu → odkaz sa pripojí na nový riadok", () => {
-    expect(setSupplierLinkInNote("Soxland", "https://new.example/p")).toBe("Soxland\nhttps://new.example/p");
+  it("koncová interpunkcia za odkazom ostáva (nie je súčasťou odkazu)", () => {
+    expect(setSupplierLinkInNote("(pozri https://old.example/p).", NEW)).toBe("(pozri https://new.example/p).");
   });
 
   it("odkaz so znakmi $ sa vloží doslovne (žiadne nahradzovacie vzory)", () => {
