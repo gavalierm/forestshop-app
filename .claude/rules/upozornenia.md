@@ -420,7 +420,10 @@ paths:
   katalógového importu (`restock/manual-off.ts`, volané z `catalog/ingest.ts`),
   rovnaký vzor ako `vratenie` v importe objednávok. ZNOVA-OHLÁSITEĽNÁ (#268
   rodina): dedupKey `velkost-vypnuta:<code>` na VARIANT, karta sa sama
-  zatvorí (`autoResolveByDedupKey`), keď variant znova prejde do `sellable`;
+  zatvorí (`autoResolveByDedupKey`), keď variant znova prejde do `sellable`
+  alebo `discontinued`; jednorazové východisko pri prvom importe po nasadení
+  (`restock_manual_off_baseline`, `.claude/rules/supplier-stock.md`) zakladá
+  karty tou istou cestou;
   ďalšie ručné vypnutie po vyriešení = nová karta. Odkaz vedie na stránku
   dodávateľa. Štítky vo webe na všetkých štyroch miestach naraz
   (`TYPE_LABELS` Card aj ResolvedList, `LINK_LABELS`, `upozorneniaApi.ts` Zod enum).

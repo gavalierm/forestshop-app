@@ -108,8 +108,24 @@ paths:
   `velkost_vypnuta` (dedupKey `velkost-vypnuta:<code>`, odkaz na dodávateľa)
   v tej istej transakcii importu. Dodávateľ dostupnosť nemal / nevedel ju
   prečítať → vypnutie podľa dodávateľa, restock ho zapne ako doteraz. Značka
-  sa zruší a karta sa sama zatvorí, keď variant znova prejde do `sellable`
-  (ručne alebo restockom). `allRestockCandidates` má `manual_off_at IS NULL`,
+  vzniká LEN pri `visible` produkte (iný restock aj tak nezapne) a NIKDY pri
+  produkte s rozhodnutím Párovania `unavailable`/`discontinued` — tam je
+  pokles zásoby vlastný zápis appky (stavový zápis), nie ručné vypnutie, a
+  restock ho smie zapnúť. Značka sa zruší a karta sa sama zatvorí, keď
+  variant prejde do `sellable` (ručne alebo restockom) alebo `discontinued`
+  (predaj skončil). **Restock po potvrdenom úspechu zapíše vybraným kódom aj
+  `variant.stock = 999999`** (`state` ostáva na importe) — inak by v DB ostala
+  stará nula a ručné vypnutie hneď po prepnutí by import nezachytil ako pokles.
+  **Jednorazové východisko pri nasadení** (`applyManualOffBaseline`): veľkosti
+  vypnuté PRED nasadením pokles zásoby nemajú; PRVÝ prijatý katalógový import
+  po nasadení (riadok `restock_manual_off_baseline` ešte neexistuje — vloží ho
+  ten istý import v svojej transakcii, `ON CONFLICT DO NOTHING`) označí PO
+  zápise variantov (nové odvodenie) a označení chýbajúcich každý
+  `out_of_stock` variant na `visible` produkte, ktorý dodávateľ potvrdene má
+  — tá istá cesta, podmienky aj dedupKey. Okamih určuje riadok v DB, nie čas
+  ani migrácia (v čase migrácie má DB ešte staré odvodenie stavu); rollback
+  importu vráti aj riadok. Tabuľka je v `TRUNCATE` zozname testov, takže
+  východisko beží pri prvom importe KAŽDÉHO testu. `allRestockCandidates` má `manual_off_at IS NULL`,
   takže beh aj overovací zoznam ukazujú tú istú množinu. Skrytá veľkosť
   (`variantVisibility` 0 = predaj skončil) sa nezapne nikdy — je
   `discontinued` a vylúči ju kotva na `state`. Známe obmedzenie: keď majiteľ

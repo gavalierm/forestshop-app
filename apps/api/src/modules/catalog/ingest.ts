@@ -461,15 +461,17 @@ export async function ingestCatalog(
           });
       }
 
-      // Ručne vypnutá veľkosť (rozhodnutie majiteľa 3. 12. 2026): značka + karta na Upozorneniach, alebo
-      // zrušenie značky pri návrate do predaja — v tej istej transakcii.
-      const manualOff = await applyManualOff(tx, droppedCodes, options.now);
-
       const missing = await tx
         .update(variants)
         .set({ missingSince: options.now })
         .where(and(ne(variants.lastSeenSnapshotId, snapshotId), isNull(variants.missingSince)))
         .returning({ code: variants.code });
+
+      // Ručne vypnutá veľkosť (rozhodnutie majiteľa 3. 12. 2026): značka + karta na Upozorneniach,
+      // zrušenie značky pri návrate do predaja/ukončení a jednorazové východisko
+      // pri prvom importe po nasadení — v tej istej transakcii, PO označení
+      // chýbajúcich variantov (východisko ich vynecháva).
+      const manualOff = await applyManualOff(tx, droppedCodes, options.now);
 
       for (const batch of chunk(issues, INGEST_BATCH_SIZE)) {
         await tx

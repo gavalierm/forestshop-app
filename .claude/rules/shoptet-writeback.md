@@ -439,7 +439,12 @@ paths:
   `stateSyncedAt` sa označí po skupinách hneď po jej potvrdenom úspechu.
   Mäkké zlyhanie skupiny (`{ok:false}`) ju neoznačí a pokračuje sa ďalšou
   (otrávená skupina neblokuje ostatné, issue 465); tvrdé (výnimka — login,
-  blok Shoptetu) beh zastaví. `missing_since` filter (issue 465), dedup podľa
+  blok Shoptetu) beh zastaví. **„Už sa nebude predávať" ide v DVOCH FÁZACH:**
+  najprv riadky, ktoré ostávajú viditeľné (`variantVisibility` 1 + texty,
+  zásoba, prípadne `productVisibility`), a AŽ po ich potvrdenom úspechu riadky
+  so `variantVisibility` 0 — produkt nikdy neostane bez viditeľnej veľkosti
+  (HTTP 404). Produkt so zlyhanou prvou fázou sa do druhej nepošle;
+  `stateSyncedAt` dostane až po úspechu oboch fáz. `missing_since` filter (issue 465), dedup podľa
   `code` aj `expectedRows` Log-overenie (po skupinách) ostávajú.
 - **`internalNote` sa pri zápise odkazu nikdy neprepisuje celý** —
   `setSupplierLinkInNote` (`catalog/supplier-link.ts`) nahradí v poslednej

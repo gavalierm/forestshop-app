@@ -4,9 +4,9 @@
 // e-shopu. Preto: vlastný Štart/Stop prepínač, strop na počet prepnutí,
 // advisory zámok proti dvom súbežným behom a záznam o KAŽDOM prepnutí.
 
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
-import { restockEvents, restockSettings } from "../../db/schema.js";
+import { restockEvents, restockSettings, variants } from "../../db/schema.js";
 import type { ShoptetImportConfig } from "../shoptet-writeback/config.js";
 import { buildRestockCsv } from "../shoptet-writeback/csv.js";
 import { runShoptetImportIsolated } from "../shoptet-writeback/playwright-import.js";
@@ -87,6 +87,15 @@ export async function runRestockLocked(options: RunRestockOptions): Promise<Rest
   }
 
   await recordEvents(db, now, picked);
+  // Zásoba zapísaná do Shoptetu aj v našej DB (`state` ostáva na katalógovom
+  // importe): keď niekto veľkosť hneď po prepnutí ručne vypne (zásoba 0), ďalší
+  // import uvidí POKLES zásoby a označí ju ako ručne vypnutú
+  // (`restock/manual-off.ts`) — bez toho by v DB ostala stará nula a pokles by
+  // sa nezachytil, takže by ju restock znova zapol.
+  await db
+    .update(variants)
+    .set({ stock: selling.stock })
+    .where(inArray(variants.code, picked.map((candidate) => candidate.variantCode)));
   return {
     status: "ok",
     switched: picked.length,
