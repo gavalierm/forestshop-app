@@ -416,7 +416,7 @@ paths:
 - **SIEDMA pgEnum hodnota `velkost_vypnuta` (migrácia 0068, `ADD VALUE` bez
   použitia v DDL — `database.md` issue 476 precedens; v tej istej migrácii
   len `ADD COLUMN variant.manual_off_at`).** Karta „Veľkosť <kód> vypnutá,
-  hoci ju dodávateľ má — posúď" (rozhodnutie D-0232) vzniká VNÚTRI transakcie
+  hoci ju dodávateľ má — posúď" (rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí) vzniká VNÚTRI transakcie
   katalógového importu (`restock/manual-off.ts`, volané z `catalog/ingest.ts`),
   rovnaký vzor ako `vratenie` v importe objednávok. ZNOVA-OHLÁSITEĽNÁ (#268
   rodina): dedupKey `velkost-vypnuta:<code>` na VARIANT, karta sa sama

@@ -81,7 +81,7 @@ describe("selectChangedStateDecisions", () => {
     expect([...result.noopProductKeys].sort()).toEqual(["PH", "PX"]);
   });
 
-  // Rozhodnutie D-0233: všetky veľkosti „Predaj skončil", skryté okrem PRESNE
+  // Rozhodnutie rozhodnutie majiteľa 3. 12. 2026: všetky veľkosti „Predaj skončil", skryté okrem PRESNE
   // jednej (strednej), produkt detailOnly.
   it("„Už sa nebude predávať“: Predaj skončil, only the middle size stays visible, product detailOnly", async () => {
     for (const size of ["XL", "S", "L", "M", "3XL"]) {

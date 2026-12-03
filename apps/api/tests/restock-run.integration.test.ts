@@ -67,7 +67,7 @@ describe("prepínanie Vypredané → Skladom", () => {
       // issue 526: predobjednávka sa odlíši textom dostupnosti, nie stavom —
       // predvolený „Vypredané" ostáva pre existujúce testy.
       readonly availabilityText?: string;
-      // Rozhodnutie D-0232: ručne vypnutá veľkosť (`restock/manual-off.ts`).
+      // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: ručne vypnutá veľkosť (`restock/manual-off.ts`).
       readonly manualOffAt?: Date | null;
     } = {},
   ): Promise<void> => {
@@ -296,7 +296,7 @@ describe("prepínanie Vypredané → Skladom", () => {
     expect(uploads).toEqual(["code;pairCode;stock;availabilityInStock;availabilityOutOfStock\r\nA9;;999999;Skladom;Momentálne vypredané\r\n"]);
   });
 
-  // Rozhodnutie D-0232: veľkosť, ktorú vypol niekto iný než dodávateľ, sa
+  // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: veľkosť, ktorú vypol niekto iný než dodávateľ, sa
   // nezapne — ani v behu, ani v overovacom zozname (spoločná allRestockCandidates).
   it("nezapne ručne vypnutú veľkosť ani ju neukáže v overovacom zozname", async () => {
     await seedSupplierStock();

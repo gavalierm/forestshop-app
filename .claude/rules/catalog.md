@@ -96,7 +96,7 @@ paths:
   tabuľke — ovplyvňuje len odvodenie `state` pri importe, žiadny ďalší
   konzument ho po importe nepotrebuje (restock preto kotvou na
   `state=out_of_stock` skrytú veľkosť nikdy nezapne). Od 3. 12. 2026 je
-  skrytá veľkosť = „Predaj skončil" (rozhodnutie D-0233) a stavový zápis z
+  skrytá veľkosť = „Predaj skončil" (rozhodnutie majiteľa 3. 12. 2026 o Predaj skončil) a stavový zápis z
   Párovania ju tak aj zapisuje (`variantVisibility` 0, stredná 1).
 - **Brána prijatia (`validation.ts`) je to, čo drží #277, #281 a #286 mimo.** Kontroluje
   v poradí: neprázdnosť a minimálnu veľkosť, prítomnosť povinných STĹPCOV (vrátane

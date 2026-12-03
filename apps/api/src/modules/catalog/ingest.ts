@@ -388,7 +388,7 @@ export async function ingestCatalog(
           });
       }
 
-      // Rozhodnutie D-0232: pokles zásoby z > 0 na 0 sa musí zmerať PRED
+      // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: pokles zásoby z > 0 na 0 sa musí zmerať PRED
       // prepisom variantov (`restock/manual-off.ts`).
       const droppedCodes = await findStockDrops(tx, records);
 
@@ -461,7 +461,7 @@ export async function ingestCatalog(
           });
       }
 
-      // Ručne vypnutá veľkosť (D-0232): značka + karta na Upozorneniach, alebo
+      // Ručne vypnutá veľkosť (rozhodnutie majiteľa 3. 12. 2026): značka + karta na Upozorneniach, alebo
       // zrušenie značky pri návrate do predaja — v tej istej transakcii.
       const manualOff = await applyManualOff(tx, droppedCodes, options.now);
 

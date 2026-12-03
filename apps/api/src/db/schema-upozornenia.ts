@@ -35,7 +35,7 @@ export const upozornenieType = pgEnum("upozornenie_type", [
   "shoptet_blokovanie",
   // Veľkosť vypnutá (zásoba klesla na 0), hoci ju dodávateľ v tom čase
   // potvrdene mal — „Vypredané → Skladom" ju nezapne, operátor posúdi
-  // (rozhodnutie D-0232, `restock/manual-off.ts`). ZNOVA-OHLÁSITEĽNÁ kategória
+  // (rozhodnutie majiteľa 3. 12. 2026, `restock/manual-off.ts`). ZNOVA-OHLÁSITEĽNÁ kategória
   // (#268 rodina), dedupKey `velkost-vypnuta:<code>`; karta sa sama zatvorí,
   // keď variant znova prejde do `sellable`.
   "velkost_vypnuta",

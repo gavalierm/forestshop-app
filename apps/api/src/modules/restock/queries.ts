@@ -109,7 +109,7 @@ export function supplierConfirmedAvailable(now: Date): SQL {
  *  - variant nechýba z exportu (`missing_since IS NULL`) — zapnúť niečo, čo
  *    Shoptet už nevidí, nedáva zmysel;
  *  - variant NIE JE ručne vypnutý (`manual_off_at IS NULL`, rozhodnutie
- *    D-0232): zásoba mu klesla na 0, kým ho dodávateľ potvrdene mal — vypol ho
+ *    rozhodnutie majiteľa 3. 12. 2026): zásoba mu klesla na 0, kým ho dodávateľ potvrdene mal — vypol ho
  *    človek alebo iná cesta, nie dodávateľ, takže ho automatika nezapne
  *    (namiesto toho je karta na Upozorneniach, `manual-off.ts`). Skrytá
  *    veľkosť (`variantVisibility` 0 = predaj skončil) je `discontinued`,

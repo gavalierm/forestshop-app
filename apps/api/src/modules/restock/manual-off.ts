@@ -1,4 +1,4 @@
-// Ručne vypnutá veľkosť (rozhodnutie D-0232): „Vypredané → Skladom" nezapne
+// Ručne vypnutá veľkosť (rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí): „Vypredané → Skladom" nezapne
 // veľkosť, ktorú vypol niekto iný než dodávateľ, a nahlási ju na Upozorneniach.
 //
 // Signál „kto vypol": katalógový import zistí, že variantu klesla zásoba z > 0

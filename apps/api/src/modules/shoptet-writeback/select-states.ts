@@ -50,7 +50,7 @@ function unavailableRows(productVariants: readonly DecisionVariant[]): StateCsvR
 
 /**
  * „🚫 Už sa nebude predávať" → „Predaj skončil" pre VŠETKY varianty produktu
- * (rozhodnutie D-0233): viditeľnosť variantu 0 okrem PRESNE JEDNEJ (strednej)
+ * (rozhodnutie majiteľa 3. 12. 2026 o Predaj skončil): viditeľnosť variantu 0 okrem PRESNE JEDNEJ (strednej)
  * veľkosti s 1 — všetky skryté = stránka vráti HTTP 404. Produkt bez variantov
  * (prázdny `pairCode`) stĺpec `variantVisibility` nedostane (niet čo skryť).
  * `productVisibility=detailOnly` LEN keď je produkt dnes `visible`/`detailOnly`.

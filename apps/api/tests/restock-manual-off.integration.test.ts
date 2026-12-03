@@ -11,7 +11,7 @@ import { DEFAULT_SNAPSHOT_LIMITS } from "../src/modules/catalog/validation.js";
 import { selectRestockCandidates } from "../src/modules/restock/queries.js";
 import { withCleanDb } from "./helpers/db.js";
 
-// Rozhodnutie D-0232: veľkosť, ktorej zásoba klesla na 0, kým ju dodávateľ
+// Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: veľkosť, ktorej zásoba klesla na 0, kým ju dodávateľ
 // potvrdene mal, vypol niekto iný než dodávateľ — restock ju nezapne a
 // Upozornenia ju nahlásia. Celá cesta beží cez skutočný katalógový import
 // fixtúry (`restock/manual-off.ts` sa volá z jeho transakcie).

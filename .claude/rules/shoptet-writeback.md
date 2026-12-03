@@ -423,7 +423,7 @@ paths:
   zobrazilo aj produkt, ktorý majiteľ skryl); ukončené varianty sa nedotknú
   (prepísal by sa im text „Predaj skončil"); produkt so všetkými živými
   variantmi ukončenými nemá čo zapísať a označí sa hneď (`noopProductKeys`).
-  „🚫 Už sa nebude predávať" (rozhodnutie D-0233) → všetky živé varianty
+  „🚫 Už sa nebude predávať" (rozhodnutie majiteľa 3. 12. 2026 o Predaj skončil) → všetky živé varianty
   `stock=0`, oba texty „Predaj skončil", `variantVisibility` 0 okrem PRESNE
   JEDNEJ (strednej, `pickVisibleSaleEndedVariant`: číselné číselne, písmenové
   XS < S < M < L < XL < XXL/2XL < 3XL…, inak podľa kódu, index

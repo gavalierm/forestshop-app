@@ -97,7 +97,7 @@ paths:
   sa NEZAPISUJE (kandidát je vždy `visible`, stĺpec bol len potvrdením stavu)
   ani nič iné. Ďalší import variant prečíta ako `sellable` (round-trip test v
   `states.test.ts`), takže prestane byť kandidátom.
-- **Ručne vypnutá veľkosť sa NEZAPNE a nahlási sa (rozhodnutie D-0232,
+- **Ručne vypnutá veľkosť sa NEZAPNE a nahlási sa (rozhodnutie majiteľa 3. 12. 2026,
   `restock/manual-off.ts`).** Signál „kto vypol": katalógový import zistí
   POKLES ZÁSOBY variantu z > 0 na <= 0 (nový stav `out_of_stock`; meria sa
   zásoba uložená v DB pred zápisom importu, NIE zmena stavu — prvý import po
