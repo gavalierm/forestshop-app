@@ -52,7 +52,10 @@ describe("deriveVariantState — zásoba riadi predaj, text len ukončenie", () 
     ["historické „Vypredané“ pri kladnej zásobe — rozhoduje zásoba", 2, "Vypredané", "", "visible", "sellable"],
     ["Predobjednávka pri kladnej zásobe", 1, "Predobjednávka", "", "visible", "sellable"],
     ["278 — Není skladem pri nule", 0, "", "Není skladem", "detailOnly", "out_of_stock"],
-    ["Predaj skončil pri nule", 0, "Predaj skončil", "Predaj skončil", "visible", "discontinued"],
+    // Rozhodnutie majiteľa 5. 12. 2026: nový tvar ukončeného riadku.
+    ["Predaj skončil — nový tvar: zásoba 0, availabilityInStock prázdne", 0, "", "Predaj skončil", "visible", "discontinued"],
+    ["Predaj skončil — nový tvar pri detailOnly", 0, "", "Predaj skončil", "detailOnly", "discontinued"],
+    ["Predaj skončil pri nule (starý tvar, oba texty)", 0, "Predaj skončil", "Predaj skončil", "visible", "discontinued"],
     ["40237/3XL — historické Predaj výrobku skončil", -11, "Predaj výrobku skončil", "Predaj výrobku skončil", "visible", "discontinued"],
     ["Predaj skončil len v poli pre vypredané, zásoba 0", 0, "Skladom", "Predaj skončil", "visible", "discontinued"],
     ["Predaj skončil len v poli pre vypredané, zásoba > 0 — Shoptet ukáže Skladom", 5, "Skladom", "Predaj skončil", "visible", "sellable"],

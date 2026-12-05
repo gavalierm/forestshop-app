@@ -89,6 +89,8 @@ describe("runShoptetWritebackSequence (end-to-end proti fixture)", () => {
       });
       // TWO separate uploads happened — one per import, never a combined file.
       expect(fixture.logEntryCount()).toBe(3); // seed + link + state
+      // bežné importy (odkaz aj „Nie je skladom") NIKDY s voľbou prázdnych hodnôt
+      expect(fixture.imports().map((i) => i.applyEmptyValues)).toEqual([false, false]);
 
       const [link] = await db
         .select({ syncedAt: productSupplierLinkOverrides.syncedAt })
@@ -206,9 +208,18 @@ describe("runShoptetWritebackSequence (end-to-end proti fixture)", () => {
 
       const result = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-02-01T00:00:00Z"));
       expect(result.state).toEqual({ status: "ok", productCount: 2, rowCount: 3 });
-      // seed + 3 stavové importy (linkový nemá čo zapísať): vypredané P7,
-      // ukončené P8 fáza 1 (stredná veľkosť viditeľná), fáza 2 (skrytie ostatných)
-      expect(fixture.logEntryCount()).toBe(4);
+      // seed + 4 stavové importy (linkový nemá čo zapísať): vypredané P7,
+      // ukončené P8 fáza 1 (jediná viditeľná veľkosť), fáza 2 (skrytie
+      // ostatných), fáza 3 (vyprázdnenie availabilityInStock)
+      expect(fixture.logEntryCount()).toBe(5);
+      // Obe veľkosti dnes viditeľné, poradie v exporte neuložené → prvá podľa kódu (P8/M).
+      expect(fixture.imports()).toEqual([
+        { csv: "code;pairCode;stock;availabilityInStock;availabilityOutOfStock\r\nP7;;0;Skladom;Momentálne vypredané\r\n", applyEmptyValues: false },
+        { csv: "code;pairCode;productVisibility;variantVisibility;stock;availabilityOutOfStock\r\nP8/M;8;detailOnly;1;0;Predaj skončil\r\n", applyEmptyValues: false },
+        { csv: "code;pairCode;productVisibility;variantVisibility;stock;availabilityOutOfStock\r\nP8/S;8;detailOnly;0;0;Predaj skončil\r\n", applyEmptyValues: false },
+        // IBA tretia fáza so zapnutou voľbou prázdnych hodnôt a IBA code;availabilityInStock
+        { csv: "code;availabilityInStock\r\nP8/M;\r\nP8/S;\r\n", applyEmptyValues: true },
+      ]);
 
       const decisions = await db.select({ productKey: pairingDecisions.productKey, v: pairingDecisions.stateSyncedAt }).from(pairingDecisions);
       expect(decisions.map((d) => [d.productKey, d.v?.toISOString()]).sort()).toEqual([
@@ -219,22 +230,22 @@ describe("runShoptetWritebackSequence (end-to-end proti fixture)", () => {
     TEST_TIMEOUT_MS,
   );
 
-  // „Už sa nebude predávať" v dvoch fázach: keď zlyhá zviditeľnenie strednej
-  // veľkosti, skrytie ostatných sa NESMIE poslať (produkt by nemal žiadnu
-  // viditeľnú veľkosť → HTTP 404) a produkt sa neoznačí.
+  // „Už sa nebude predávať" vo fázach: keď zlyhá zviditeľnenie jedinej
+  // viditeľnej veľkosti, skrytie ostatných ani vyprázdnenie sa NESMIE poslať
+  // (produkt by nemal žiadnu viditeľnú veľkosť → HTTP 404) a produkt sa neoznačí.
   it(
-    "discontinued: failed phase 1 (visible middle size) never sends phase 2 (hiding) and marks nothing",
+    "discontinued: failed phase 1 (the visible size) never sends phase 2 (hiding) nor phase 3 and marks nothing",
     async () => {
       await setStateWritebackEnabled(db, true, new Date("2026-01-01T00:00:00Z"));
       await insertTestVariantForProduct(db, "P9", "P9/S", { pairCode: "9", sizeLabel: "S" });
       await insertTestVariantForProduct(db, "P9", "P9/M", { pairCode: "9", sizeLabel: "M" });
       const at = new Date("2026-01-01T00:00:00Z");
       await db.insert(pairingDecisions).values({ productKey: "P9", status: "discontinued", url: null, decidedBy: userId, decidedAt: at, updatedAt: at });
-      fixture.failImportWhenCsvContainsCode("P9/S"); // stredná z S, M je S → fáza 1
+      fixture.failImportWhenCsvContainsCode("P9/M"); // obe viditeľné, prvá podľa kódu je M → fáza 1
 
       const result = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-02-01T00:00:00Z"));
       expect(result.state.status).toBe("failed");
-      expect(fixture.logEntryCount()).toBe(2); // seed + fáza 1, fáza 2 sa neposlala
+      expect(fixture.logEntryCount()).toBe(2); // seed + fáza 1, fáza 2 ani 3 sa neposlala
       const [decision] = await db.select({ v: pairingDecisions.stateSyncedAt }).from(pairingDecisions).where(eq(pairingDecisions.productKey, "P9"));
       expect(decision?.v).toBeNull();
     },
@@ -242,20 +253,65 @@ describe("runShoptetWritebackSequence (end-to-end proti fixture)", () => {
   );
 
   it(
-    "discontinued: failed phase 2 (hiding) leaves the product unmarked so the next run sends both phases again",
+    "discontinued: failed phase 2 (hiding) skips phase 3 and leaves the product unmarked so the next run sends all phases again",
     async () => {
       await setStateWritebackEnabled(db, true, new Date("2026-01-01T00:00:00Z"));
       await insertTestVariantForProduct(db, "P10", "P10/S", { pairCode: "10", sizeLabel: "S" });
       await insertTestVariantForProduct(db, "P10", "P10/M", { pairCode: "10", sizeLabel: "M" });
       const at = new Date("2026-01-01T00:00:00Z");
       await db.insert(pairingDecisions).values({ productKey: "P10", status: "discontinued", url: null, decidedBy: userId, decidedAt: at, updatedAt: at });
-      fixture.failImportWhenCsvContainsCode("P10/M"); // skrývaná veľkosť → fáza 2
+      fixture.failImportWhenCsvContainsCode("P10/S"); // skrývaná veľkosť → fáza 2
 
       const result = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-02-01T00:00:00Z"));
       expect(result.state.status).toBe("failed");
-      expect(fixture.logEntryCount()).toBe(3); // seed + fáza 1 + fáza 2
+      expect(fixture.logEntryCount()).toBe(3); // seed + fáza 1 + fáza 2, fáza 3 sa neposlala
       const [decision] = await db.select({ v: pairingDecisions.stateSyncedAt }).from(pairingDecisions).where(eq(pairingDecisions.productKey, "P10"));
       expect(decision?.v).toBeNull();
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // Tretia fáza (rozhodnutie majiteľa 5. 12. 2026): vyprázdnenie
+  // availabilityInStock samostatným importom s applyEmptyValues 1. Kým
+  // neprejde, produkt sa neoznačí a ďalší beh pošle všetky fázy znova.
+  it(
+    "discontinued: failed phase 3 (clearing availabilityInStock) leaves the product unmarked",
+    async () => {
+      await setStateWritebackEnabled(db, true, new Date("2026-01-01T00:00:00Z"));
+      await insertTestVariantForProduct(db, "P11", "P11/S", { pairCode: "11", sizeLabel: "S", variantVisibility: "1", exportRow: 1 });
+      await insertTestVariantForProduct(db, "P11", "P11/M", { pairCode: "11", sizeLabel: "M", variantVisibility: "0", exportRow: 2, availabilityInStockText: "" });
+      const at = new Date("2026-01-01T00:00:00Z");
+      await db.insert(pairingDecisions).values({ productKey: "P11", status: "discontinued", url: null, decidedBy: userId, decidedAt: at, updatedAt: at });
+      // Hlavičku „availabilityInStock" nesie iba CSV tretej fázy (fázy 1 a 2 ho neposielajú).
+      fixture.failImportWhenCsvContainsCode("availabilityInStock");
+
+      const result = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-02-01T00:00:00Z"));
+      expect(result.state.status).toBe("failed");
+      expect(fixture.logEntryCount()).toBe(4); // seed + fáza 1 + fáza 2 + fáza 3
+      // vyprázdňuje sa LEN variant s neprázdnym uloženým textom (P11/S)
+      expect(fixture.imports().at(-1)).toEqual({ csv: "code;availabilityInStock\r\nP11/S;\r\n", applyEmptyValues: true });
+      expect(fixture.imports().slice(0, -1).every((i) => !i.applyEmptyValues)).toBe(true);
+      const [decision] = await db.select({ v: pairingDecisions.stateSyncedAt }).from(pairingDecisions).where(eq(pairingDecisions.productKey, "P11"));
+      expect(decision?.v).toBeNull();
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "discontinued: phase 3 is skipped when every stored availabilityInStock text is already empty",
+    async () => {
+      await setStateWritebackEnabled(db, true, new Date("2026-01-01T00:00:00Z"));
+      await insertTestVariantForProduct(db, "P12", "P12", { availabilityInStockText: "" });
+      const at = new Date("2026-01-01T00:00:00Z");
+      await db.insert(pairingDecisions).values({ productKey: "P12", status: "discontinued", url: null, decidedBy: userId, decidedAt: at, updatedAt: at });
+
+      const result = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-02-01T00:00:00Z"));
+      expect(result.state).toEqual({ status: "ok", productCount: 1, rowCount: 1 });
+      expect(fixture.imports()).toEqual([
+        { csv: "code;pairCode;productVisibility;stock;availabilityOutOfStock\r\nP12;;detailOnly;0;Predaj skončil\r\n", applyEmptyValues: false },
+      ]);
+      const [decision] = await db.select({ v: pairingDecisions.stateSyncedAt }).from(pairingDecisions).where(eq(pairingDecisions.productKey, "P12"));
+      expect(decision?.v?.toISOString()).toBe("2026-02-01T00:00:00.000Z");
     },
     TEST_TIMEOUT_MS,
   );

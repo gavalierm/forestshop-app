@@ -8,7 +8,8 @@ import { withCleanDb } from "./helpers/db.js";
 import { insertTestVariantForProduct } from "./helpers/orders.js";
 
 const SOLD_OUT = { stock: 0, availabilityInStock: "Skladom", availabilityOutOfStock: "Momentálne vypredané" };
-const SALE_ENDED = { stock: 0, availabilityInStock: "Predaj skončil", availabilityOutOfStock: "Predaj skončil" };
+// Rozhodnutie majiteľa 5. 12. 2026: availabilityInStock prázdne = v stavovom riadku sa neposiela.
+const SALE_ENDED = { stock: 0, availabilityInStock: "", availabilityOutOfStock: "Predaj skončil" };
 
 // issue 387 E7: mirror `shoptet-writeback-select.integration.test.ts` (issue
 // 122's `selectChangedSupplierLinks`), teraz nad `pairing_decision`'s
@@ -81,11 +82,25 @@ describe("selectChangedStateDecisions", () => {
     expect([...result.noopProductKeys].sort()).toEqual(["PH", "PX"]);
   });
 
-  // Rozhodnutie rozhodnutie majiteľa 3. 12. 2026: všetky veľkosti „Predaj skončil", skryté okrem PRESNE
-  // jednej (strednej), produkt detailOnly.
-  it("„Už sa nebude predávať“: Predaj skončil, only the middle size stays visible, product detailOnly", async () => {
-    for (const size of ["XL", "S", "L", "M", "3XL"]) {
-      await insertTestVariantForProduct(db, "PD", `PD/${size}`, { pairCode: "9", sizeLabel: size, state: size === "XL" ? "discontinued" : "out_of_stock" });
+  // Rozhodnutie majiteľa 5. 12. 2026: všetky veľkosti „Predaj skončil", skryté okrem PRESNE
+  // jednej (tej viditeľnej dnes), produkt detailOnly.
+  it("„Už sa nebude predávať“: Predaj skončil, only the size visible today stays visible, product detailOnly", async () => {
+    const sizes: readonly [string, string, number][] = [
+      // veľkosť, variantVisibility dnes, poradie riadku v exporte
+      ["XL", "0", 4],
+      ["S", "0", 1],
+      ["L", "1", 3],
+      ["M", "0", 2],
+      ["3XL", "0", 5],
+    ];
+    for (const [size, variantVisibility, exportRow] of sizes) {
+      await insertTestVariantForProduct(db, "PD", `PD/${size}`, {
+        pairCode: "9",
+        sizeLabel: size,
+        state: variantVisibility === "0" ? "discontinued" : "out_of_stock",
+        variantVisibility,
+        exportRow,
+      });
     }
     await db.insert(pairingDecisions).values({
       productKey: "PD",
@@ -98,13 +113,56 @@ describe("selectChangedStateDecisions", () => {
 
     const result = await selectChangedStateDecisions(db);
     const visible = result.rows.filter((r) => r.variantVisibility === "1").map((r) => r.code);
-    // S < M < L < XL < 3XL → stredná je L
     expect(visible).toEqual(["PD/L"]);
     expect(result.rows).toHaveLength(5);
     for (const row of result.rows) {
       expect(row).toMatchObject({ status: "discontinued", productVisibility: "detailOnly", ...SALE_ENDED });
       expect(row.variantVisibility).toBe(row.code === "PD/L" ? "1" : "0");
     }
+  });
+
+  it("„Už sa nebude predávať“: several sizes visible today → the first of them in export row order", async () => {
+    await insertTestVariantForProduct(db, "PV", "PV/S", { pairCode: "4", sizeLabel: "S", variantVisibility: "0", exportRow: 1 });
+    await insertTestVariantForProduct(db, "PV", "PV/M", { pairCode: "4", sizeLabel: "M", variantVisibility: "1", exportRow: 3 });
+    await insertTestVariantForProduct(db, "PV", "PV/XL", { pairCode: "4", sizeLabel: "XL", variantVisibility: "", exportRow: 2 });
+    await db.insert(pairingDecisions).values({ productKey: "PV", status: "discontinued", url: null, decidedBy: userId, decidedAt: new Date("2026-01-02T00:00:00Z"), updatedAt: new Date("2026-01-02T00:00:00Z") });
+
+    const result = await selectChangedStateDecisions(db);
+    expect(result.rows.filter((r) => r.variantVisibility === "1").map((r) => r.code)).toEqual(["PV/XL"]);
+  });
+
+  it("„Už sa nebude predávať“: no size visible today → the first in export row order", async () => {
+    await insertTestVariantForProduct(db, "PN", "PN/S", { pairCode: "5", sizeLabel: "S", variantVisibility: "0", exportRow: 22, state: "discontinued" });
+    await insertTestVariantForProduct(db, "PN", "PN/M", { pairCode: "5", sizeLabel: "M", variantVisibility: "0", exportRow: 21, state: "discontinued" });
+    await insertTestVariantForProduct(db, "PN", "PN/L", { pairCode: "5", sizeLabel: "L", variantVisibility: "0", exportRow: 23, state: "discontinued" });
+    await db.insert(pairingDecisions).values({ productKey: "PN", status: "discontinued", url: null, decidedBy: userId, decidedAt: new Date("2026-01-02T00:00:00Z"), updatedAt: new Date("2026-01-02T00:00:00Z") });
+
+    const result = await selectChangedStateDecisions(db);
+    expect(result.rows.filter((r) => r.variantVisibility === "1").map((r) => r.code)).toEqual(["PN/M"]);
+  });
+
+  // Tretia fáza: vyprázdniť availabilityInStock LEN tam, kde uložený text nie je prázdny.
+  it("„Už sa nebude predávať“: clearInStockRows only for live variants with a non-empty stored availabilityInStock text", async () => {
+    await insertTestVariantForProduct(db, "PC", "PC/S", { pairCode: "6", availabilityInStockText: "Skladom" });
+    await insertTestVariantForProduct(db, "PC", "PC/M", { pairCode: "6", availabilityInStockText: "" });
+    await insertTestVariantForProduct(db, "PC", "PC/L", { pairCode: "6", availabilityInStockText: "Predaj skončil" });
+    await insertTestVariantForProduct(db, "PC", "PC/XL", { pairCode: "6", availabilityInStockText: "Skladom", missingSince: new Date("2026-01-01T00:00:00Z") });
+    await insertTestVariantForProduct(db, "PE", "PE", { availabilityInStockText: "" });
+    // „Nie je skladom" nikdy nič nevyprázdňuje.
+    await insertTestVariantForProduct(db, "PU2", "PU2", { availabilityInStockText: "Skladom" });
+    const at = new Date("2026-01-02T00:00:00Z");
+    await db.insert(pairingDecisions).values([
+      { productKey: "PC", status: "discontinued", url: null, decidedBy: userId, decidedAt: at, updatedAt: at },
+      { productKey: "PE", status: "discontinued", url: null, decidedBy: userId, decidedAt: at, updatedAt: at },
+      { productKey: "PU2", status: "unavailable", url: null, decidedBy: userId, decidedAt: at, updatedAt: at },
+    ]);
+
+    const result = await selectChangedStateDecisions(db);
+    expect([...result.clearInStockRows].sort((a, b) => a.code.localeCompare(b.code))).toEqual([
+      { productKey: "PC", code: "PC/L" },
+      { productKey: "PC", code: "PC/S" },
+    ]);
+    expect([...result.productKeys].sort()).toEqual(["PC", "PE", "PU2"]);
   });
 
   it("„Už sa nebude predávať“ on a hidden product keeps its visibility (no productVisibility column)", async () => {
@@ -120,9 +178,10 @@ describe("selectChangedStateDecisions", () => {
     });
 
     const result = await selectChangedStateDecisions(db);
+    // obe dnes viditeľné, poradie v exporte neznáme → prvá podľa kódu (M)
     expect(result.rows).toEqual([
-      { productKey: "PHD", code: "PHD/M", pairCode: "3", status: "discontinued", ...SALE_ENDED, variantVisibility: "0" },
-      { productKey: "PHD", code: "PHD/S", pairCode: "3", status: "discontinued", ...SALE_ENDED, variantVisibility: "1" },
+      { productKey: "PHD", code: "PHD/M", pairCode: "3", status: "discontinued", ...SALE_ENDED, variantVisibility: "1" },
+      { productKey: "PHD", code: "PHD/S", pairCode: "3", status: "discontinued", ...SALE_ENDED, variantVisibility: "0" },
     ]);
   });
 
@@ -265,7 +324,7 @@ describe("selectChangedStateDecisions", () => {
     });
 
     const result = await selectChangedStateDecisions(db);
-    // jediný živý variant je zároveň ten viditeľný (stredná zo živých)
+    // jediný živý variant je zároveň ten viditeľný (výber len zo živých)
     expect(result.rows).toEqual([
       { productKey: "P465S", code: "P465S/LIVE", pairCode: "7", status: "discontinued", ...SALE_ENDED, productVisibility: "detailOnly", variantVisibility: "1" },
     ]);

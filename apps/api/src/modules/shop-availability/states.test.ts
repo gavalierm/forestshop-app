@@ -9,8 +9,9 @@ import {
 
 // Round-trip: čo appka zapíše, musí pri ďalšom katalógovom importe prečítať
 // ako ten istý stav. Riadok exportu sa skladá presne z toho, čo zápis
-// nastavuje (zásoba + oba texty), viditeľnosť variantu podľa toho, ako ju
-// zapisuje stavový zápis z Párovania (ukončená veľkosť 0, stredná 1).
+// nastavuje (zásoba + texty; pri „predaj skončil" je `availabilityInStock`
+// po tretej fáze prázdne), viditeľnosť variantu podľa toho, ako ju zapisuje
+// stavový zápis z Párovania (ukončená veľkosť 0, jediná viditeľná 1).
 describe("round-trip zápis → import", () => {
   const cases: readonly [ShopWriteState, string, string, string][] = [
     // zapisovaný stav, productVisibility, variantVisibility, očakávaný `state`
@@ -18,7 +19,7 @@ describe("round-trip zápis → import", () => {
     ["sold_out", "visible", "1", "out_of_stock"],
     ["sale_ended", "visible", "0", "discontinued"],
     ["sale_ended", "detailOnly", "0", "discontinued"],
-    // stredná ukončená veľkosť ostáva viditeľná — aj tak musí byť „predaj skončil"
+    // jediná viditeľná ukončená veľkosť — aj tak musí byť „predaj skončil"
     ["sale_ended", "detailOnly", "1", "discontinued"],
   ];
 
@@ -38,7 +39,16 @@ describe("round-trip zápis → import", () => {
   it("zapisuje presne kanonické hodnoty", () => {
     expect(availabilityWrite("selling")).toEqual({ stock: 999999, availabilityInStock: "Skladom", availabilityOutOfStock: "Momentálne vypredané" });
     expect(availabilityWrite("sold_out")).toEqual({ stock: 0, availabilityInStock: "Skladom", availabilityOutOfStock: "Momentálne vypredané" });
-    expect(availabilityWrite("sale_ended")).toEqual({ stock: 0, availabilityInStock: "Predaj skončil", availabilityOutOfStock: "Predaj skončil" });
+    // Rozhodnutie majiteľa 5. 12. 2026: availabilityInStock PRÁZDNE (nie „Predaj skončil").
+    expect(availabilityWrite("sale_ended")).toEqual({ stock: 0, availabilityInStock: "", availabilityOutOfStock: "Predaj skončil" });
+  });
+
+  // Keď tretia fáza (vyprázdnenie) ešte neprešla, v Shoptete ostáva starý
+  // text `availabilityInStock` — pri zásobe 0 sa zobrazí „Predaj skončil".
+  it("ukončený riadok pred vyprázdnením availabilityInStock (ostáva Skladom) je tiež ukončený", () => {
+    expect(
+      deriveVariantState({ stock: 0, inStockText: "Skladom", outOfStockText: "Predaj skončil", productVisibility: "detailOnly", variantVisibility: "1" }),
+    ).toBe("discontinued");
   });
 });
 
@@ -56,35 +66,42 @@ describe("assertValidAvailabilityName — poistka proti založeniu novej dostupn
   });
 });
 
-describe("pickVisibleSaleEndedVariant — stredná veľkosť z rozsahu", () => {
-  const v = (code: string, sizeLabel: string | null): { code: string; sizeLabel: string | null } => ({ code, sizeLabel });
-
-  it("písmenové veľkosti podľa XS < S < M < L < XL < XXL < 3XL, nie abecedne", () => {
-    const picked = pickVisibleSaleEndedVariant([v("P/XL", "XL"), v("P/S", "S"), v("P/3XL", "3XL"), v("P/M", "M"), v("P/L", "L")]);
-    // S, M, L, XL, 3XL → index floor(4/2) = 2 → L
-    expect(picked.code).toBe("P/L");
+// Rozhodnutie majiteľa 5. 12. 2026: viditeľná ostane veľkosť viditeľná DNES;
+// pri viacerých alebo žiadnej prvá v poradí riadkov exportu. Veľkosť ani kód
+// o výbere nerozhodujú (stredná veľkosť sa už nepoužíva).
+describe("pickVisibleSaleEndedVariant — viditeľná dnes, inak prvá v poradí exportu", () => {
+  const v = (code: string, variantVisibility: string, exportRow: number | null): { code: string; variantVisibility: string; exportRow: number | null } => ({
+    code,
+    variantVisibility,
+    exportRow,
   });
 
-  it("párny počet berie nižšiu z dvoch stredných (floor((n-1)/2))", () => {
-    expect(pickVisibleSaleEndedVariant([v("P/M", "M"), v("P/S", "S"), v("P/XL", "XL"), v("P/L", "L")]).code).toBe("P/M");
+  it("jediná dnes viditeľná veľkosť ostane, aj keď nie je prvá ani stredná", () => {
+    const picked = pickVisibleSaleEndedVariant([v("P/S", "0", 1), v("P/M", "0", 2), v("P/L", "0", 3), v("P/XL", "1", 4)]);
+    expect(picked.code).toBe("P/XL");
   });
 
-  it("číselné veľkosti číselne, nie ako text (46 < 48 < … < 102)", () => {
-    const picked = pickVisibleSaleEndedVariant([v("4859/102", "102"), v("4859/46", "46"), v("4859/50", "50"), v("4859/48", "48"), v("4859/58", "58")]);
-    // 46, 48, 50, 58, 102 → index 2 → 50
-    expect(picked.code).toBe("4859/50");
+  it("prázdny variantVisibility je viditeľná veľkosť", () => {
+    expect(pickVisibleSaleEndedVariant([v("P/S", "0", 1), v("P/M", "", 2)]).code).toBe("P/M");
   });
 
-  it("XXL a 2XL sú tá istá veľkosť medzi XL a 3XL", () => {
-    expect(pickVisibleSaleEndedVariant([v("P/3XL", "3XL"), v("P/2XL", "2XL"), v("P/XL", "XL")]).code).toBe("P/2XL");
+  it("viac viditeľných dnes → prvá z nich podľa poradia riadkov exportu (nie podľa kódu ani veľkosti)", () => {
+    const picked = pickVisibleSaleEndedVariant([v("P/L", "1", 7), v("P/S", "0", 3), v("P/XL", "1", 5), v("P/M", "", 6)]);
+    expect(picked.code).toBe("P/XL");
   });
 
-  it("neznáme veľkosti podľa kódu", () => {
-    expect(pickVisibleSaleEndedVariant([v("P/S-M", "S-M"), v("P/L-X", "L-X"), v("P/XXL-3XL", "XXL-3XL")]).code).toBe("P/S-M");
+  it("žiadna viditeľná dnes → prvá zo všetkých podľa poradia riadkov exportu", () => {
+    const picked = pickVisibleSaleEndedVariant([v("P/S", "0", 12), v("P/XL", "0", 10), v("P/M", "0", 11)]);
+    expect(picked.code).toBe("P/XL");
   });
 
-  it("jediný variant (aj bez veľkosti) je ten viditeľný", () => {
-    expect(pickVisibleSaleEndedVariant([v("40287", null)]).code).toBe("40287");
+  it("variant bez uloženého poradia (import pred novým stĺpcom) ide za tie s poradím, medzi sebou podľa kódu", () => {
+    expect(pickVisibleSaleEndedVariant([v("P/A", "0", null), v("P/B", "0", 4)]).code).toBe("P/B");
+    expect(pickVisibleSaleEndedVariant([v("P/B", "0", null), v("P/A", "0", null)]).code).toBe("P/A");
+  });
+
+  it("jediný variant je ten viditeľný", () => {
+    expect(pickVisibleSaleEndedVariant([v("40287", "0", 1)]).code).toBe("40287");
   });
 
   it("prázdny zoznam vyhodí — produkt bez variantu sa nezapisuje", () => {

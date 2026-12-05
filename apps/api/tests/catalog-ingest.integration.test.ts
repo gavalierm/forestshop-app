@@ -159,6 +159,18 @@ it("odvodí tri stavy dostupnosti podľa zásoby, viditeľnosti a textu „Preda
   expect(state("40237/M")).toBe("out_of_stock");
   expect(state("278")).toBe("out_of_stock");
   expect(state("BR1611")).toBe("discontinued");
+
+  // Výber jedinej viditeľnej veľkosti ukončeného produktu (rozhodnutie
+  // majiteľa 5. 12. 2026) potrebuje surový `variantVisibility` a poradie
+  // riadku v exporte — import ich ukladá.
+  const stored = await db.select({ code: variants.code, variantVisibility: variants.variantVisibility, exportRow: variants.exportRow }).from(variants);
+  const storedOf = (codes: readonly string[]): unknown[] => codes.map((code) => stored.find((r) => r.code === code));
+  expect(storedOf(["40237/3XL", "40237/M", "40287", "278"])).toEqual([
+    { code: "40237/3XL", variantVisibility: "0", exportRow: 1 },
+    { code: "40237/M", variantVisibility: "1", exportRow: 6 },
+    { code: "40287", variantVisibility: "", exportRow: 16 },
+    { code: "278", variantVisibility: "", exportRow: 35 },
+  ]);
 });
 
 it("ten istý obsah sa druhýkrát nespracuje", async () => {

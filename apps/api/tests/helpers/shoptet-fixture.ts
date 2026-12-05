@@ -17,6 +17,10 @@ import type { AddressInfo } from "node:net";
 
 const SAFE_RADIO_LABEL = "Nemeniť produkty a varianty, ktoré nie sú obsiahnuté v importovanom súbore.";
 const URL_BY_NAME_LABEL = "Zmeňte adresu URL produktu podľa názvu produktu.";
+// Pole `applyEmptyValues` (tak ho posiela aj skill obchodu pri importe cez
+// HTTP); popisok podľa kódu stránky importu Shoptetu, naživo cez Playwright
+// neoverený. Predvolene vypnuté ako v Shoptete.
+const APPLY_EMPTY_VALUES_LABEL = "Povoliť import prázdnych hodnôt";
 const COOKIE_NAME = "sid";
 
 export type FixtureOutcomeMode = "success" | "partial" | "hard-error";
@@ -42,8 +46,17 @@ export interface ShoptetFixtureOptions {
   readonly importPageMentionsBlockText?: boolean;
 }
 
+/** Jeden odoslaný import — CSV a stav voľby „aplikovať prázdne hodnoty". */
+export interface FixtureImport {
+  readonly csv: string;
+  readonly applyEmptyValues: boolean;
+}
+
 export interface ShoptetFixture {
   readonly baseUrl: string;
+  /** Odoslané importy v poradí (rozhodnutie majiteľa 5. 12. 2026: voľbu
+   * prázdnych hodnôt smie mať zapnutú iba vyprázdňovací import). */
+  readonly imports: () => readonly FixtureImport[];
   setOutcome(mode: FixtureOutcomeMode): void;
   readonly logEntryCount: () => number;
   /** Seeds ONE pre-existing Log entry, as if a previous import already ran —
@@ -107,6 +120,7 @@ function importPage(omitSafeRadio: boolean): string {
       <button type="button" onclick="document.getElementById('fileInput').click()">Vyberte súbor</button>
       ${radio}
       <label><input type="checkbox" name="urlByName" />${URL_BY_NAME_LABEL}</label>
+      <label><input type="checkbox" name="applyEmptyValues" value="1" />${APPLY_EMPTY_VALUES_LABEL}</label>
       <button type="submit" data-testid="buttonImport">Importovať</button>
     </form>
   </body></html>`;
@@ -130,6 +144,7 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
   let outcome: FixtureOutcomeMode = "success";
   let failNextImportForm = false; // issue 387 E7 — one-shot, see failNextImportFormOnce() below
   let rejectCodeInCsv: string | null = null; // issue 465 — see failImportWhenCsvContainsCode() below
+  const imports: FixtureImport[] = [];
 
   if (options.blocked === true) {
     const blockPage = readFileSync(new URL("../../src/modules/shoptet-http/fixtures/shoptet-block-page.html", import.meta.url), "utf8");
@@ -190,6 +205,7 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
     const body = await c.req.parseBody();
     const file = body["file"];
     const text = file instanceof File ? await file.text() : "";
+    imports.push({ csv: text.replace(/^\uFEFF/, ""), applyEmptyValues: body["applyEmptyValues"] === "1" });
     const rowCount = countCsvDataRows(text);
     const id = nextId;
     nextId += 1;
@@ -219,6 +235,7 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
 
   return {
     baseUrl: `http://127.0.0.1:${String(address.port)}`,
+    imports: () => imports,
     setOutcome: (mode) => {
       outcome = mode;
     },

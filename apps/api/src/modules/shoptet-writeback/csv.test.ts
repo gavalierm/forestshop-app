@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { availabilityWrite } from "../shop-availability/states.js";
 import {
+  buildClearInStockCsv,
   buildRestockCsv,
   buildStatesCsv,
   buildWritebackCsv,
@@ -109,17 +110,25 @@ describe("buildStatesCsv", () => {
     expect(lines.at(-1)).toBe("");
   });
 
-  it("„Už sa nebude predávať“: Predaj skončil, variantVisibility a productVisibility=detailOnly", () => {
+  // Rozhodnutie majiteľa 5. 12. 2026: availabilityInStock sa v tomto importe
+  // NEPOSIELA (prázdnu bunku by Shoptet ignoroval) — vyprázdni ho tretia fáza.
+  it("„Už sa nebude predávať“: zásoba 0 + Predaj skončil BEZ availabilityInStock, variantVisibility a productVisibility=detailOnly", () => {
     const csv = buildStatesCsv([
       { productKey: "P", code: "B/S", pairCode: "77", status: "discontinued", ...SALE_ENDED, productVisibility: "detailOnly", variantVisibility: "0" },
       { productKey: "P", code: "B/M", pairCode: "77", status: "discontinued", ...SALE_ENDED, productVisibility: "detailOnly", variantVisibility: "1" },
     ]);
     const rows = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
     expect(rows).toEqual([
-      "code;pairCode;productVisibility;variantVisibility;stock;availabilityInStock;availabilityOutOfStock",
-      "B/S;77;detailOnly;0;0;Predaj skončil;Predaj skončil",
-      "B/M;77;detailOnly;1;0;Predaj skončil;Predaj skončil",
+      "code;pairCode;productVisibility;variantVisibility;stock;availabilityOutOfStock",
+      "B/S;77;detailOnly;0;0;Predaj skončil",
+      "B/M;77;detailOnly;1;0;Predaj skončil",
     ]);
+  });
+
+  it("prázdny availabilityOutOfStock odmietne — prázdny text smie byť len availabilityInStock (a ten sa vynechá)", () => {
+    expect(() =>
+      buildStatesCsv([{ productKey: "P", code: "A", pairCode: "", status: "discontinued", stock: 0, availabilityInStock: "", availabilityOutOfStock: "" }]),
+    ).toThrow(/Neplatný názov dostupnosti/);
   });
 
   it("odmietne riadky s rôznymi stĺpcami v jednom súbore (jedna hlavička)", () => {
@@ -166,6 +175,41 @@ describe("buildStatesCsv", () => {
       "DUP;1;0;Skladom;Momentálne vypredané",
       "OK;3;0;Skladom;Momentálne vypredané",
     ]);
+  });
+});
+
+// Tretia fáza „Už sa nebude predávať“ — import s applyEmptyValues 1 smie niesť
+// IBA code;availabilityInStock s prázdnymi hodnotami (inak by vymazal aj iné polia).
+describe("buildClearInStockCsv", () => {
+  it("hlavička code;availabilityInStock, prázdne bunky + BOM + CRLF, dedup podľa kódu", () => {
+    const csv = buildClearInStockCsv([
+      { code: "B/S", availabilityInStock: "" },
+      { code: "B/M", availabilityInStock: "" },
+      { code: "B/S", availabilityInStock: "" },
+    ]);
+    const text = csv.toString("utf8");
+    expect(text.charCodeAt(0)).toBe(0xfeff);
+    expect(text.slice(1).split("\r\n")).toEqual(["code;availabilityInStock", "B/S;", "B/M;", ""]);
+  });
+
+  it("neprázdnu hodnotu odmietne", () => {
+    expect(() => buildClearInStockCsv([{ code: "B/S", availabilityInStock: "Skladom" }])).toThrow(/musí byť prázdne/);
+  });
+
+  it("iný stĺpec (navyše alebo namiesto) odmietne", () => {
+    expect(() => buildClearInStockCsv([{ code: "B/S", availabilityInStock: "", availabilityOutOfStock: "" }])).toThrow(/povolené sú iba stĺpce/);
+    expect(() => buildClearInStockCsv([{ code: "B/S", availabilityOutOfStock: "" }])).toThrow(/povolené sú iba stĺpce/);
+    expect(() => buildClearInStockCsv([{ code: "B/S", pairCode: "7", availabilityInStock: "" }])).toThrow(/povolené sú iba stĺpce/);
+  });
+
+  it("riadok bez kódu a prázdny zoznam odmietne", () => {
+    expect(() => buildClearInStockCsv([{ code: "", availabilityInStock: "" }])).toThrow(/bez kódu/);
+    expect(() => buildClearInStockCsv([])).toThrow(/žiadne riadky/);
+  });
+
+  it("neutralizuje kód začínajúci znakom vzorca", () => {
+    const rows = buildClearInStockCsv([{ code: "=X", availabilityInStock: "" }]).toString("utf8").slice(1).split("\r\n");
+    expect(rows[1]).toBe("'=X;");
   });
 });
 
