@@ -201,7 +201,7 @@ export async function ingestCatalog(
         if (name === "") continue;
         row[name] = values[i] ?? "";
       }
-      const mapped = mapRow(row);
+      const mapped = mapRow(row, rowCount);
       issues.push(...mapped.issues);
       if (mapped.record === null) continue;
       if (seen.has(mapped.record.code)) {
@@ -422,6 +422,8 @@ export async function ingestCatalog(
               availabilityOutOfStockText: record.availabilityOutOfStockText,
               availabilityText: record.availabilityText,
               productVisibility: record.productVisibility,
+              // surová viditeľnosť a poradie riadku — výber viditeľnej veľkosti ukončeného produktu
+              variantVisibility: record.variantVisibility, exportRow: record.exportRow,
               state: record.state,
               firstSeenAt: options.now,
               lastSeenAt: options.now,
@@ -452,6 +454,7 @@ export async function ingestCatalog(
               availabilityOutOfStockText: sql`excluded.availability_out_of_stock_text`,
               availabilityText: sql`excluded.availability_text`,
               productVisibility: sql`excluded.product_visibility`,
+              variantVisibility: sql`excluded.variant_visibility`, exportRow: sql`excluded.export_row`,
               state: sql`excluded.state`,
               lastSeenAt: options.now,
               lastSeenSnapshotId: snapshotId,
@@ -474,9 +477,7 @@ export async function ingestCatalog(
       const manualOff = await applyManualOff(tx, droppedCodes, options.now);
 
       for (const batch of chunk(issues, INGEST_BATCH_SIZE)) {
-        await tx
-          .insert(ingestIssues)
-          .values(batch.map((issue) => ({ ...issue, snapshotId, at: options.now })));
+        await tx.insert(ingestIssues).values(batch.map((issue) => ({ ...issue, snapshotId, at: options.now })));
       }
 
       log.info(

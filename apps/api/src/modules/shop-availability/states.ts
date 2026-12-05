@@ -6,16 +6,24 @@
 // Nepovoliť – zobraziť produkt"). Platné dostupnosti v Shoptete sú LEN tri
 // (`VALID_AVAILABILITY_NAMES`). Shoptet pri CSV importe s NEZNÁMYM názvom
 // dostupnosti založí NOVÚ dostupnosť — preto každý builder CSV, ktorý texty
-// dostupnosti zapisuje, volá `assertValidAvailabilityName` (fail-closed: radšej
-// nič nenahrať, než vyrobiť štvrtú dostupnosť).
+// dostupnosti zapisuje, volá pre KAŽDÝ NEPRÁZDNY text
+// `assertValidAvailabilityName` (fail-closed: radšej nič nenahrať, než vyrobiť
+// štvrtú dostupnosť).
 //
 // Tri stavy, ktoré appka zapisuje:
 //  - predáva sa: zásoba 999999, texty Skladom / Momentálne vypredané;
 //  - vypredané: zásoba 0, texty rovnaké (text pri nule prepne Shoptet sám);
-//  - predaj skončil: zásoba 0, oba texty „Predaj skončil" + viditeľnosť
-//    variantu (`variantVisibility`) rieši volajúci (`pickVisibleSaleEndedVariant`).
+//  - predaj skončil (rozhodnutie majiteľa 5. 12. 2026): zásoba 0,
+//    `availabilityOutOfStock` „Predaj skončil", `availabilityInStock` PRÁZDNE.
+//    Prázdne pole Shoptet pri bežnom importe ignoruje — vyprázdni ho iba
+//    samostatný import `code;availabilityInStock` s voľbou „aplikovať prázdne
+//    hodnoty" (`buildClearInStockCsv`, tretia fáza stavového zápisu).
+//    Viditeľnosť variantu (`variantVisibility`) rieši volajúci
+//    (`pickVisibleSaleEndedVariant`).
 // Čítanie stavu z exportu je `catalog/availability.ts`'s `deriveVariantState`,
-// postavené na predvolených textoch a značke ukončenia odtiaľto.
+// postavené na predvolených textoch a značke ukončenia odtiaľto. Starý tvar
+// (oba texty „Predaj skončil", aj historické „Predaj výrobku skončil") sa pri
+// čítaní stále berie ako ukončený.
 
 export const AVAILABILITY_IN_STOCK = "Skladom";
 export const AVAILABILITY_OUT_OF_STOCK = "Momentálne vypredané";
@@ -69,70 +77,58 @@ export type ShopWriteState = "selling" | "sold_out" | "sale_ended";
 
 export interface AvailabilityWrite {
   readonly stock: number;
-  readonly availabilityInStock: AvailabilityName;
+  /** Prázdne = pole sa vyprázdni (len „predaj skončil") — NIE v tom istom
+   * importe ako ostatné stĺpce, ale samostatným vyprázdňovacím importom
+   * (`buildClearInStockCsv`). */
+  readonly availabilityInStock: AvailabilityName | "";
   readonly availabilityOutOfStock: AvailabilityName;
 }
 
 const WRITES: Readonly<Record<ShopWriteState, AvailabilityWrite>> = {
   selling: { stock: STOCK_IN_STOCK, availabilityInStock: AVAILABILITY_IN_STOCK, availabilityOutOfStock: AVAILABILITY_OUT_OF_STOCK },
   sold_out: { stock: STOCK_OUT_OF_STOCK, availabilityInStock: AVAILABILITY_IN_STOCK, availabilityOutOfStock: AVAILABILITY_OUT_OF_STOCK },
-  sale_ended: { stock: STOCK_OUT_OF_STOCK, availabilityInStock: AVAILABILITY_SALE_ENDED, availabilityOutOfStock: AVAILABILITY_SALE_ENDED },
+  sale_ended: { stock: STOCK_OUT_OF_STOCK, availabilityInStock: "", availabilityOutOfStock: AVAILABILITY_SALE_ENDED },
 };
 
-/** Zásoba a oba texty dostupnosti pre zapisovaný stav. */
+/** Zásoba a texty dostupnosti pre zapisovaný stav. */
 export function availabilityWrite(state: ShopWriteState): AvailabilityWrite {
   return WRITES[state];
 }
 
-// Poradie písmenových veľkostí. „XXL" a „2XL" (podobne 3XL/XXXL) sú tá istá
-// veľkosť.
-const LETTER_SIZE_RANK: Readonly<Record<string, number>> = {
-  XXS: 0,
-  "2XS": 0,
-  XS: 1,
-  S: 2,
-  M: 3,
-  L: 4,
-  XL: 5,
-  XXL: 6,
-  "2XL": 6,
-  XXXL: 7,
-  "3XL": 7,
-  "4XL": 8,
-  "5XL": 9,
-  "6XL": 10,
-};
 
-const NUMERIC_SIZE_RE = /^\d+(?:[.,]\d+)?$/;
+/** Variant ukončeného produktu, ako ho pozná posledný katalógový import. */
+export interface SaleEndedVariantCandidate {
+  readonly code: string;
+  /** `variantVisibility` z posledného exportu: "0" skrytá, "1" alebo prázdne viditeľná. */
+  readonly variantVisibility: string;
+  /** Poradie riadku v poslednom exporte Shoptetu (1 = prvý); `null` = variant
+   * ešte z importu pred uložením poradia — ide za všetky s poradím. */
+  readonly exportRow: number | null;
+}
 
-function sizeSortKey(sizeLabel: string | null): readonly [group: number, value: number] {
-  const label = (sizeLabel ?? "").trim().toUpperCase();
-  if (NUMERIC_SIZE_RE.test(label)) return [0, Number.parseFloat(label.replace(",", "."))];
-  const rank = LETTER_SIZE_RANK[label];
-  if (rank !== undefined) return [1, rank];
-  return [2, 0];
+function byExportOrder(a: SaleEndedVariantCandidate, b: SaleEndedVariantCandidate): number {
+  if (a.exportRow !== b.exportRow) {
+    if (a.exportRow === null) return 1;
+    if (b.exportRow === null) return -1;
+    return a.exportRow - b.exportRow;
+  }
+  return a.code.localeCompare(b.code, "sk");
 }
 
 /**
  * Produkt, ktorému skončil predaj VŠETKÝCH veľkostí, musí mať PRESNE JEDNU
  * veľkosť viditeľnú (`variantVisibility` 1): všetky skryté = stránka produktu
  * vráti HTTP 404, viac viditeľných = zákazník sa o konci dozvie až pri výbere
- * veľkosti. Viditeľná ostáva stredná z rozsahu: veľkosti sa zoradia (číselné
- * číselne, písmenové XS < S < M < L < XL < XXL/2XL < 3XL < …, ostatné podľa
- * kódu) a vezme sa index `floor((n - 1) / 2)`. Vyhodí pri prázdnom zozname —
- * produkt bez variantu sa nesmie zapisovať vôbec.
+ * veľkosti. Rozhodnutie majiteľa 5. 12. 2026: viditeľná ostane tá, ktorá je
+ * viditeľná DNES (`variantVisibility` v poslednom exporte nie je "0"); keď je
+ * dnes viditeľných viac, prvá z nich v poradí riadkov exportu Shoptetu; keď
+ * žiadna, prvá zo všetkých v poradí riadkov exportu. Vyhodí pri prázdnom
+ * zozname — produkt bez variantu sa nesmie zapisovať vôbec.
  */
-export function pickVisibleSaleEndedVariant<T extends { readonly code: string; readonly sizeLabel: string | null }>(
-  variants: readonly T[],
-): T {
-  const sorted = [...variants].sort((a, b) => {
-    const [groupA, valueA] = sizeSortKey(a.sizeLabel);
-    const [groupB, valueB] = sizeSortKey(b.sizeLabel);
-    if (groupA !== groupB) return groupA - groupB;
-    if (valueA !== valueB) return valueA - valueB;
-    return a.code.localeCompare(b.code, "sk");
-  });
-  const middle = sorted[Math.floor((sorted.length - 1) / 2)];
-  if (middle === undefined) throw new Error("pickVisibleSaleEndedVariant: produkt nemá žiadny variant");
-  return middle;
+export function pickVisibleSaleEndedVariant<T extends SaleEndedVariantCandidate>(variants: readonly T[]): T {
+  const visibleToday = variants.filter((v) => v.variantVisibility !== "0");
+  const pool = visibleToday.length > 0 ? visibleToday : variants;
+  const picked = [...pool].sort(byExportOrder)[0];
+  if (picked === undefined) throw new Error("pickVisibleSaleEndedVariant: produkt nemá žiadny variant");
+  return picked;
 }

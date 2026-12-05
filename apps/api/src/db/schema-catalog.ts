@@ -146,6 +146,14 @@ export const variants = pgTable(
     availabilityOutOfStockText: text("availability_out_of_stock_text").notNull(),
     availabilityText: text("availability_text").notNull(),
     productVisibility: text("product_visibility").notNull(),
+    // Surový `variantVisibility` z exportu ("0", "1" alebo prázdne = viditeľná)
+    // a poradie riadku v exporte (1 = prvý dátový riadok). Stavový zápis
+    // „Už sa nebude predávať" podľa nich vyberá jedinú veľkosť, ktorá ostane
+    // viditeľná (rozhodnutie majiteľa 5. 12. 2026, `pickVisibleSaleEndedVariant`).
+    // Varianty z importov pred týmto stĺpcom majú '' a `null`, kým ich
+    // ďalší import neprepíše.
+    variantVisibility: text("variant_visibility").notNull().default(""),
+    exportRow: integer("export_row"),
     state: variantState("state").notNull(),
     firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),

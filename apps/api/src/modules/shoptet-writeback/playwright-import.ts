@@ -17,18 +17,28 @@ import { entryKey, hasLogEntries, parseImportLog, pickResultRow, resultExitCode 
  * (`_login`/`_goto_import`/`_ensure_safe_settings`/`_do_import`/
  * `_read_result`), ktorý má tento presný postup overený naživo. Nikdy sa
  * nespolieha na to, že klik "prešiel" — bezpečné nastavenia (režim
- * "Nemeniť mimo súboru", "Zmeniť URL podľa názvu" VYPNUTÉ) sa VŽDY čítajú
+ * "Nemeniť mimo súboru", "Zmeniť URL podľa názvu" VYPNUTÉ, "Povoliť import
+ * prázdnych hodnôt" presne podľa `applyEmptyValues`) sa VŽDY čítajú
  * READ-BACK po nastavení, a výsledok importu sa vždy overuje z Logu, nikdy
  * len z toho, že formulár sa odoslal bez chyby.
  */
 
 const SAFE_RADIO_NAME = "Nemeniť produkty a varianty, ktoré nie sú obsiahnuté v importovanom súbore.";
 const URL_BY_NAME_CHECKBOX = "Zmeňte adresu URL produktu podľa názvu produktu.";
+// Voľba „aplikovať prázdne hodnoty" — formulárové pole `applyEmptyValues`
+// (posiela ho aj skill obchodu pri importe cez HTTP, „1"/„0"; predvolene
+// vypnutá). Popisok v admine je podľa kódu stránky „Povoliť import prázdnych
+// hodnôt"; NAŽIVO cez Playwright NEOVERENÉ — preto sa hľadá podľa mena poľa
+// ALEBO podľa popisku.
+const APPLY_EMPTY_VALUES_LABEL = /prázdnych hodnôt/i;
 
 export interface RunShoptetImportOptions {
   readonly config: ShoptetImportConfig;
   readonly csv: Buffer;
   readonly expectedRows: number;
+  /** Voľba „aplikovať prázdne hodnoty" (prázdna bunka hodnotu VYMAŽE). Len
+   * vyprázdňovací import `buildClearInStockCsv`; inak vždy vypnutá. */
+  readonly applyEmptyValues?: boolean;
   readonly headless?: boolean;
   readonly executablePath?: string;
   readonly resultPollRetries?: number;
@@ -76,7 +86,7 @@ async function captureBaseline(page: Page, config: ShoptetImportConfig): Promise
   return pickResultRow(await rowTexts(page), { baseline: null, expectedRows: null });
 }
 
-async function ensureSafeSettings(page: Page): Promise<void> {
+async function ensureSafeSettings(page: Page, applyEmptyValues: boolean): Promise<void> {
   const safeRadio = page.getByRole("radio", { name: SAFE_RADIO_NAME });
   if ((await safeRadio.count()) === 0) {
     throw new Error(`Nenašiel som voľbu bezpečného režimu importu ("${SAFE_RADIO_NAME}") — neimportujem`);
@@ -91,6 +101,40 @@ async function ensureSafeSettings(page: Page): Promise<void> {
   }
   if ((await urlByName.count()) > 0 && (await urlByName.isChecked())) {
     throw new Error("'Zmeniť URL podľa názvu' ostáva zapnuté — neimportujem");
+  }
+  await ensureApplyEmptyValues(page, applyEmptyValues);
+}
+
+/**
+ * „Aplikovať prázdne hodnoty" presne podľa `wanted`, overené read-back PRED
+ * odoslaním (fail-closed). Zapnutá voľba vymaže KAŽDÚ hodnotu, ktorej bunka je
+ * v súbore prázdna — pri bežnom importe nesmie byť nikdy. Keď sa má zapnúť a
+ * formulár ju nemá, import sa nespustí (prázdne bunky by sa ticho ignorovali).
+ * Keď sa má vypnúť a formulár ju nemá, posiela sa predvolená hodnota Shoptetu
+ * (vypnutá) — rovnako ako pri "Zmeniť URL podľa názvu".
+ */
+async function ensureApplyEmptyValues(page: Page, wanted: boolean): Promise<void> {
+  const applyEmpty = page
+    .getByRole("checkbox", { name: APPLY_EMPTY_VALUES_LABEL })
+    .or(page.locator('input[type="checkbox"][name="applyEmptyValues"]'));
+  const count = await applyEmpty.count();
+  if (count > 1) {
+    throw new Error("Voľba 'aplikovať prázdne hodnoty' je vo formulári viackrát — neimportujem");
+  }
+  if (count === 0) {
+    if (wanted) throw new Error("Nenašiel som voľbu 'aplikovať prázdne hodnoty' — vyprázdňovací import nespúšťam");
+    return;
+  }
+  if ((await applyEmpty.isChecked()) !== wanted) {
+    if (wanted) await applyEmpty.check();
+    else await applyEmpty.uncheck();
+  }
+  if ((await applyEmpty.isChecked()) !== wanted) {
+    throw new Error(
+      wanted
+        ? "Voľbu 'aplikovať prázdne hodnoty' sa nepodarilo zapnúť — neimportujem"
+        : "'Aplikovať prázdne hodnoty' ostáva zapnuté — neimportujem",
+    );
   }
 }
 
@@ -184,7 +228,7 @@ export async function runShoptetImport(options: RunShoptetImportOptions): Promis
     await page.locator('button:has-text("Vyberte súbor")').first().click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(csvPath);
-    await ensureSafeSettings(page);
+    await ensureSafeSettings(page, options.applyEmptyValues ?? false);
 
     await page.getByTestId("buttonImport").click();
     await page.waitForURL(/import-produktov\/log/, { timeout: 120_000 });

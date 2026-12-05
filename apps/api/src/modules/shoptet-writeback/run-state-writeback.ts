@@ -1,5 +1,5 @@
 import type { Database } from "../../db/client.js";
-import { buildStatesCsv, dedupeStateRowsByCode, groupStateRowsByColumns, type StateCsvRow } from "./csv.js";
+import { buildClearInStockCsv, buildStatesCsv, dedupeStateRowsByCode, groupStateRowsByColumns } from "./csv.js";
 import type { ShoptetImportConfig } from "./config.js";
 import { markStateSynced } from "./mark-state-synced.js";
 import { runShoptetImportIsolated, type ShoptetImportOutcome } from "./playwright-import.js";
@@ -44,20 +44,27 @@ export type StateWritebackRunResult =
  * (výnimka — prihlásenie, blok Shoptetu) beh zastaví, ďalší pokus by dopadol
  * rovnako a len by pridal požiadavky na e-shop (`.claude/rules/shoptet-http.md`).
  *
- * „Už sa nebude predávať" sa zapisuje v DVOCH FÁZACH: najprv riadky, ktoré
- * ostávajú viditeľné (`variantVisibility` 1 — stredná veľkosť, spolu s
- * textami, zásobou a prípadne `productVisibility`), a AŽ po ich potvrdenom
- * úspechu riadky so `variantVisibility` 0. Keby skrytie prešlo a zviditeľnenie
- * nie, produkt by nemal ani jednu viditeľnú veľkosť (stránka vráti HTTP 404).
- * Produkt, ktorého prvá fáza zlyhala, sa do druhej nepošle; `stateSyncedAt`
- * dostane až po úspechu OBOCH fáz (opakovaný beh je idempotentný).
+ * „Už sa nebude predávať" sa zapisuje v TROCH FÁZACH: najprv riadky, ktoré
+ * ostávajú viditeľné (`variantVisibility` 1 — jediná viditeľná veľkosť, spolu
+ * so zásobou, textom `availabilityOutOfStock` a prípadne `productVisibility`),
+ * AŽ po ich potvrdenom úspechu riadky so `variantVisibility` 0 (keby skrytie
+ * prešlo a zviditeľnenie nie, produkt by nemal ani jednu viditeľnú veľkosť —
+ * stránka vráti HTTP 404), a nakoniec vyprázdnenie `availabilityInStock`
+ * (rozhodnutie majiteľa 5. 12. 2026): samostatný import `code;availabilityInStock`
+ * s prázdnymi bunkami a voľbou „aplikovať prázdne hodnoty" (`applyEmptyValues:
+ * true` — Shoptet prázdnu bunku inak ignoruje), LEN pre varianty s neprázdnym
+ * uloženým textom; keď také nie sú, fáza sa vynechá. Produkt, ktorého
+ * niektorá fáza zlyhala, sa do ďalšej nepošle; `stateSyncedAt` dostane až po
+ * úspechu VŠETKÝCH svojich fáz (opakovaný beh je idempotentný). Kým tretia
+ * fáza neprejde, zákazník aj tak vidí „Predaj skončil" (zásoba 0 → Shoptet
+ * ukazuje `availabilityOutOfStock`).
  */
 export async function runShoptetStateWriteback(
   db: Database,
   config: ShoptetImportConfig,
   now: Date,
 ): Promise<StateWritebackRunResult> {
-  const { productKeys, noopProductKeys, rows } = await selectChangedStateDecisions(db);
+  const { productKeys, noopProductKeys, rows, clearInStockRows } = await selectChangedStateDecisions(db);
   // Produkt bez riadku na zápis (všetky živé varianty už ukončené) — niet čo
   // poslať, označí sa hneď, inak by sa vyberal donekonečna.
   await markStateSynced(db, noopProductKeys, now);
@@ -68,10 +75,15 @@ export async function runShoptetStateWriteback(
   // sedelo s tým, čo `buildStatesCsv` skutočne zapíše — jeden zdroj pravdy.
   const deduped = dedupeStateRowsByCode(rows);
   const hidden = deduped.filter((r) => r.variantVisibility === "0");
-  const twoPhaseProducts = new Set(hidden.map((r) => r.productKey));
-  // Poistka (neplatný názov dostupnosti) vyhodí ešte PRED prvým nahratím.
+  const clearProducts = new Set(clearInStockRows.map((r) => r.productKey));
+  // Produkty, ktoré po prvej fáze ešte čaká ďalšia — označia sa až po nej.
+  const laterPhaseProducts = new Set([...hidden.map((r) => r.productKey), ...clearProducts]);
+  // Poistky (neplatný názov dostupnosti, iný tvar vyprázdňovacieho CSV)
+  // vyhodia ešte PRED prvým nahratím.
   const firstPhase = groupStateRowsByColumns(deduped.filter((r) => r.variantVisibility !== "0")).map((group) => ({ group, csv: buildStatesCsv(group) }));
   for (const group of groupStateRowsByColumns(hidden)) buildStatesCsv(group);
+  const clearCsv = (keep: readonly { readonly code: string }[]): Buffer => buildClearInStockCsv(keep.map((r) => ({ code: r.code, availabilityInStock: "" })));
+  if (clearInStockRows.length > 0) clearCsv(clearInStockRows);
 
   type Failed = Extract<StateWritebackRunResult, { status: "failed" }>;
   const failedResult = (processed: number | null, failed: number | null, errorDetail: string | null): Failed => ({
@@ -83,10 +95,14 @@ export async function runShoptetStateWriteback(
     errorDetail,
   });
   // `null` = úspech; tvrdé zlyhanie (`hard`) beh zastaví.
-  const importGroup = async (group: readonly StateCsvRow[], csv: Buffer): Promise<{ readonly failure: Failed; readonly hard: boolean } | null> => {
+  const importCsv = async (
+    expectedRows: number,
+    csv: Buffer,
+    applyEmptyValues: boolean,
+  ): Promise<{ readonly failure: Failed; readonly hard: boolean } | null> => {
     let outcome: ShoptetImportOutcome;
     try {
-      outcome = await runShoptetImportIsolated({ config, csv, expectedRows: group.length });
+      outcome = await runShoptetImportIsolated({ config, csv, expectedRows, applyEmptyValues });
     } catch (error) {
       return { failure: failedResult(null, null, error instanceof Error ? error.message : String(error)), hard: true };
     }
@@ -96,7 +112,7 @@ export async function runShoptetStateWriteback(
   let firstFailure: Failed | null = null;
   const failedProducts = new Set<string>();
   for (const { group, csv } of firstPhase) {
-    const result = await importGroup(group, csv);
+    const result = await importCsv(group.length, csv, false);
     const keys = [...new Set(group.map((r) => r.productKey))];
     if (result !== null) {
       if (result.hard) return result.failure;
@@ -104,18 +120,29 @@ export async function runShoptetStateWriteback(
       for (const key of keys) failedProducts.add(key);
       continue;
     }
-    await markStateSynced(db, keys.filter((key) => !twoPhaseProducts.has(key)), now);
+    await markStateSynced(db, keys.filter((key) => !laterPhaseProducts.has(key)), now);
   }
 
   // Druhá fáza — skrytie ostatných veľkostí, LEN produktom s úspešnou prvou fázou.
   for (const group of groupStateRowsByColumns(hidden.filter((r) => !failedProducts.has(r.productKey)))) {
-    const result = await importGroup(group, buildStatesCsv(group));
+    const result = await importCsv(group.length, buildStatesCsv(group), false);
+    const keys = [...new Set(group.map((r) => r.productKey))];
     if (result !== null) {
       if (result.hard) return result.failure;
       firstFailure ??= result.failure;
+      for (const key of keys) failedProducts.add(key);
       continue;
     }
-    await markStateSynced(db, [...new Set(group.map((r) => r.productKey))], now);
+    await markStateSynced(db, keys.filter((key) => !clearProducts.has(key)), now);
+  }
+
+  // Tretia fáza — vyprázdnenie `availabilityInStock` (applyEmptyValues 1), LEN
+  // produktom s úspešnými predchádzajúcimi fázami.
+  const clear = clearInStockRows.filter((r) => !failedProducts.has(r.productKey));
+  if (clear.length > 0) {
+    const result = await importCsv(clear.length, clearCsv(clear), true);
+    if (result !== null) return result.hard ? result.failure : (firstFailure ?? result.failure);
+    await markStateSynced(db, [...new Set(clear.map((r) => r.productKey))], now);
   }
 
   return firstFailure ?? { status: "ok", productCount: productKeys.length, rowCount: deduped.length };

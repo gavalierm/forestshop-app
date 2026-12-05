@@ -96,7 +96,12 @@ paths:
   produkt kúpiť nedá; text pri nule prepne Shoptet sám. `productVisibility`
   sa NEZAPISUJE (kandidát je vždy `visible`, stĺpec bol len potvrdením stavu)
   ani nič iné. Ďalší import variant prečíta ako `sellable` (round-trip test v
-  `states.test.ts`), takže prestane byť kandidátom.
+  `states.test.ts`), takže prestane byť kandidátom. Ukončený riadok (od
+  rozhodnutia majiteľa 5. 12. 2026 zásoba 0, `availabilityInStock` prázdne,
+  `availabilityOutOfStock` „Predaj skončil"; starý tvar s oboma textami tiež)
+  je `discontinued`, takže ho restock nevyberie nikdy — kotva na `state`
+  (`out_of_stock` alebo predobjednávkový `sellable`); restock ho preto
+  nikdy neprepíše na „Skladom".
 - **Ručne vypnutá veľkosť sa NEZAPNE a nahlási sa (rozhodnutie majiteľa 3. 12. 2026,
   `restock/manual-off.ts`).** Signál „kto vypol": katalógový import zistí
   POKLES ZÁSOBY variantu z > 0 na <= 0 (nový stav `out_of_stock`; meria sa

@@ -43,7 +43,7 @@ export function TerminalButtons({
           submit({ status: "discontinued" });
         }}
         data-testid={`pairing-review-discontinued-${productKey}`}
-        title="Predaj skončil, viditeľná ostane len stredná veľkosť, produkt detailOnly — link ostane pre Google"
+        title="Predaj skončil, viditeľná ostane len jedna veľkosť (tá viditeľná dnes), produkt detailOnly — link ostane pre Google"
       >
         🚫 Už sa nebude predávať
       </button>

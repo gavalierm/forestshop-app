@@ -17,6 +17,16 @@ export interface SelectedStateWriteback {
   /** Riadky pre buildStatesCsv — každý nesie len stĺpce, ktoré pre svoj
    * produkt mení (`groupStateRowsByColumns` ich rozdelí na importy). */
   readonly rows: readonly StateCsvRow[];
+  /** Tretia fáza „Už sa nebude predávať": varianty, ktorým treba vyprázdniť
+   * `availabilityInStock` (`buildClearInStockCsv`, applyEmptyValues 1) —
+   * LEN tie, ktorých uložený text z posledného importu nie je prázdny. */
+  readonly clearInStockRows: readonly ClearInStockRow[];
+}
+
+export interface ClearInStockRow {
+  /** Produkt riadku — nejde do CSV, slúži na označenie `stateSyncedAt` po úspechu. */
+  readonly productKey: string;
+  readonly code: string;
 }
 
 // Viditeľnosti produktu, pri ktorých „Už sa nebude predávať" nastaví
@@ -29,9 +39,11 @@ interface DecisionVariant {
   readonly status: StateWritebackStatus;
   readonly code: string;
   readonly pairCode: string | null;
-  readonly sizeLabel: string | null;
   readonly state: "sellable" | "out_of_stock" | "discontinued";
   readonly productVisibility: string;
+  readonly variantVisibility: string;
+  readonly exportRow: number | null;
+  readonly availabilityInStockText: string;
 }
 
 /**
@@ -50,9 +62,13 @@ function unavailableRows(productVariants: readonly DecisionVariant[]): StateCsvR
 
 /**
  * „🚫 Už sa nebude predávať" → „Predaj skončil" pre VŠETKY varianty produktu
- * (rozhodnutie majiteľa 3. 12. 2026 o Predaj skončil): viditeľnosť variantu 0 okrem PRESNE JEDNEJ (strednej)
- * veľkosti s 1 — všetky skryté = stránka vráti HTTP 404. Produkt bez variantov
- * (prázdny `pairCode`) stĺpec `variantVisibility` nedostane (niet čo skryť).
+ * (rozhodnutie majiteľa 5. 12. 2026): zásoba 0, `availabilityOutOfStock`
+ * „Predaj skončil", `availabilityInStock` sa v tomto riadku NEPOSIELA (prázdne
+ * ho vyprázdni až tretia fáza, `clearInStockRows`). Viditeľnosť variantu 0
+ * okrem PRESNE JEDNEJ veľkosti s 1 — všetky skryté = stránka vráti HTTP 404;
+ * ktorá, vyberá `pickVisibleSaleEndedVariant` (viditeľná dnes, inak prvá v
+ * poradí riadkov exportu). Produkt bez variantov (prázdny `pairCode`) stĺpec
+ * `variantVisibility` nedostane (niet čo skryť).
  * `productVisibility=detailOnly` LEN keď je produkt dnes `visible`/`detailOnly`.
  */
 function discontinuedRows(productVariants: readonly DecisionVariant[]): StateCsvRow[] {
@@ -92,9 +108,11 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
     .select({
       code: variants.code,
       pairCode: variants.pairCode,
-      sizeLabel: variants.sizeLabel,
       state: variants.state,
       productVisibility: variants.productVisibility,
+      variantVisibility: variants.variantVisibility,
+      exportRow: variants.exportRow,
+      availabilityInStockText: variants.availabilityInStockText,
       status: pairingDecisions.status,
       productKey: pairingDecisions.productKey,
     })
@@ -107,7 +125,7 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
     // donekonečna). Produkt so VŠETKÝMI variantmi missing emituje 0 riadkov →
     // padne do existujúcej „anomália bez variantu" vetvy nižšie (preskočí sa +
     // zaloguje, neotrávi nič) — konzistentné so súčasnou štruktúrou tejto cesty.
-    // Stredná veľkosť sa preto vyberá LEN zo živých variantov.
+    // Viditeľná veľkosť sa preto vyberá LEN zo živých variantov.
     .where(and(changedCondition, isNull(variants.missingSince)))
     .orderBy(variants.code);
 
@@ -125,16 +143,24 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
   const productKeys: string[] = [];
   const noopProductKeys: string[] = [];
   const stateRows: StateCsvRow[] = [];
+  const clearInStockRows: ClearInStockRow[] = [];
   for (const [productKey, productVariants] of byProduct) {
     const first = productVariants[0];
     if (first === undefined) continue;
-    const emitted = first.status === "discontinued" ? discontinuedRows(productVariants) : unavailableRows(productVariants);
+    const discontinued = first.status === "discontinued";
+    const emitted = discontinued ? discontinuedRows(productVariants) : unavailableRows(productVariants);
     if (emitted.length === 0) {
       noopProductKeys.push(productKey);
       continue;
     }
     productKeys.push(productKey);
     stateRows.push(...emitted);
+    // Prázdne pole netreba posielať — vyprázdňovací import len pre neprázdne.
+    if (discontinued) {
+      for (const v of productVariants) {
+        if (v.availabilityInStockText !== "") clearInStockRows.push({ productKey, code: v.code });
+      }
+    }
   }
   if (noopProductKeys.length > 0) {
     log.warn(
@@ -158,5 +184,5 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
     );
   }
 
-  return { productKeys, noopProductKeys, rows: stateRows };
+  return { productKeys, noopProductKeys, rows: stateRows, clearInStockRows };
 }

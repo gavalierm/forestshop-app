@@ -31,7 +31,10 @@ paths:
   globálne „Nákup do mínusu = Nepovoliť – zobraziť produkt"). `deriveVariantState`
   (`availability.ts`): skrytý produkt (`HIDDEN_VISIBILITIES`) → `discontinued`;
   `variantVisibility` "0" → `discontinued`; efektívny text obsahuje „skon"
-  („Predaj skončil", historicky „Predaj výrobku skončil") → `discontinued`;
+  („Predaj skončil", historicky „Predaj výrobku skončil") → `discontinued`
+  (aj tvar, ktorý appka zapisuje od rozhodnutia majiteľa 5. 12. 2026: zásoba 0,
+  `availabilityInStock` prázdne, `availabilityOutOfStock` „Predaj skončil";
+  starý tvar s oboma textami „Predaj skončil" tiež);
   inak **zásoba > 0 → `sellable`, zásoba <= 0 → `out_of_stock`**. Iné texty
   („Vypredané", „Není skladem", …) o predaji už nerozhodujú. `effectiveAvailabilityText`
   napodobňuje Shoptet: pole vybrané podľa zásoby, a keď je prázdne,
@@ -92,12 +95,16 @@ paths:
   (z 682 riadkov s "0" v reálnom exporte) stalo kandidátmi na zapnutie — a
   zápis textu dostupnosti by ich aj tak nezapol, lebo vypnutie je iné pole.
   Kontrola beží PRED textovými značkami, takže text „Vypredané" vypnutý
-  variant nestiahne späť medzi kandidátov. Nepretrváva vo `variant`
-  tabuľke — ovplyvňuje len odvodenie `state` pri importe, žiadny ďalší
-  konzument ho po importe nepotrebuje (restock preto kotvou na
-  `state=out_of_stock` skrytú veľkosť nikdy nezapne). Od 3. 12. 2026 je
-  skrytá veľkosť = „Predaj skončil" (rozhodnutie majiteľa 3. 12. 2026 o Predaj skončil) a stavový zápis z
-  Párovania ju tak aj zapisuje (`variantVisibility` 0, stredná 1).
+  variant nestiahne späť medzi kandidátov. Restock kotvou na
+  `state=out_of_stock` skrytú veľkosť nikdy nezapne. Od 3. 12. 2026 je
+  skrytá veľkosť = „Predaj skončil" a stavový zápis z Párovania ju tak aj
+  zapisuje (`variantVisibility` 0, jediná viditeľná 1). Od rozhodnutia
+  majiteľa 5. 12. 2026 sa surová hodnota ukladá do `variant.variant_visibility`
+  (`text not null default `) spolu s poradím dátového riadku v exporte
+  `variant.export_row` (1 = prvý; `mapRow(row, exportRow)`, migrácia 0070) —
+  stavový zápis „Už sa nebude predávať" podľa nich vyberá veľkosť, ktorá
+  ostane viditeľná (`.claude/rules/shoptet-writeback.md`). Varianty z
+  importov pred migráciou majú ``/`null`, kým ich ďalší import neprepíše.
 - **Brána prijatia (`validation.ts`) je to, čo drží #277, #281 a #286 mimo.** Kontroluje
   v poradí: neprázdnosť a minimálnu veľkosť, prítomnosť povinných STĹPCOV (vrátane
   `guid` od review task-5-fix-1 — identita produktu, odmietne sa rovnako ako

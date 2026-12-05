@@ -488,8 +488,11 @@ vyradilo #311 aj jeho playbook súbor (návrh, sekcia 4); router v
 
 - **Tvar stavových riadkov sa 3. 12. 2026 zmenil (obchod riadený zásobou):** „Nie
   je skladom" = vypredané bez `productVisibility`, „Už sa nebude predávať" =
-  Predaj skončil + jediná viditeľná stredná veľkosť + `detailOnly` len pri
-  viditeľnom produkte, riadky s rôznymi stĺpcami ako samostatné importy —
+  zásoba 0 + `availabilityOutOfStock` Predaj skončil + prázdne
+  `availabilityInStock` (tretia fáza s `applyEmptyValues`) + jediná viditeľná
+  veľkosť (tá viditeľná dnes, inak prvá v poradí exportu; rozhodnutie majiteľa
+  5. 12. 2026) + `detailOnly` len pri viditeľnom produkte, riadky s rôznymi
+  stĺpcami ako samostatné importy —
   plné pravidlá `.claude/rules/shoptet-writeback.md`. Mapovanie starej appky
   (`visible`/Vypredané, `detailOnly`/Predaj výrobku skončil) je historické.
 - **`variants.code` je v tejto appke DB PRIMÁRNY KĽÚČ (`schema-catalog.ts`)
