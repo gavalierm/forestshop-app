@@ -44,6 +44,10 @@ export interface ShoptetFixtureOptions {
   readonly blockedAfterImport?: boolean;
   /** issue 598: stránka importu so stavom 200 obsahuje text blokovej stránky, ale formulár chýba. */
   readonly importPageMentionsBlockText?: boolean;
+  /** Tvar poľa `applyEmptyValues` vo formulári importu: zaškrtávacie pole
+   * (predvolené), žiadne, alebo skrytý input s hodnotou „1"/„0" (presný tvar
+   * v skutočnom admine naživo cez Playwright neoverený). */
+  readonly applyEmptyValuesField?: "checkbox" | "none" | "hidden-on" | "hidden-off";
 }
 
 /** Jeden odoslaný import — CSV a stav voľby „aplikovať prázdne hodnoty". */
@@ -105,7 +109,14 @@ function dashboardPage(): string {
   return `<!doctype html><html><body><h1>Nástenka</h1></body></html>`;
 }
 
-function importPage(omitSafeRadio: boolean): string {
+const APPLY_EMPTY_VALUES_FIELDS: Readonly<Record<NonNullable<ShoptetFixtureOptions["applyEmptyValuesField"]>, string>> = {
+  checkbox: `<label><input type="checkbox" name="applyEmptyValues" value="1" />${APPLY_EMPTY_VALUES_LABEL}</label>`,
+  none: "",
+  "hidden-on": '<input type="hidden" name="applyEmptyValues" value="1" />',
+  "hidden-off": '<input type="hidden" name="applyEmptyValues" value="0" />',
+};
+
+function importPage(omitSafeRadio: boolean, applyEmptyValuesField: NonNullable<ShoptetFixtureOptions["applyEmptyValuesField"]> = "checkbox"): string {
   const radio = omitSafeRadio
     ? ""
     : `<label><input type="radio" name="mode" value="safe" />${SAFE_RADIO_LABEL}</label>`;
@@ -120,7 +131,7 @@ function importPage(omitSafeRadio: boolean): string {
       <button type="button" onclick="document.getElementById('fileInput').click()">Vyberte súbor</button>
       ${radio}
       <label><input type="checkbox" name="urlByName" />${URL_BY_NAME_LABEL}</label>
-      <label><input type="checkbox" name="applyEmptyValues" value="1" />${APPLY_EMPTY_VALUES_LABEL}</label>
+      ${APPLY_EMPTY_VALUES_FIELDS[applyEmptyValuesField]}
       <button type="submit" data-testid="buttonImport">Importovať</button>
     </form>
   </body></html>`;
@@ -189,9 +200,9 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
     if (getCookie(c, COOKIE_NAME) !== "ok") return c.redirect("/admin/", 303);
     if (failNextImportForm) {
       failNextImportForm = false; // one-shot — consumed, next request is normal again
-      return c.html(importPage(true));
+      return c.html(importPage(true, options.applyEmptyValuesField));
     }
-    return c.html(importPage(options.omitSafeRadio ?? false));
+    return c.html(importPage(options.omitSafeRadio ?? false, options.applyEmptyValuesField));
   });
 
   app.get("/admin/import-produktov/log/", (c) => {

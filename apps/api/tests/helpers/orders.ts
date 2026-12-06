@@ -99,7 +99,8 @@ export async function insertTestVariantForProduct(
     readonly productVisibility?: string;
     // Výber jedinej viditeľnej veľkosti ukončeného produktu a tretia fáza
     // stavového zápisu (rozhodnutie majiteľa 5. 12. 2026) — default ako
-    // viditeľný variant bez uloženého poradia so „Skladom".
+    // viditeľný variant z importu so stĺpcom `export_row` (poradie 1) so
+    // „Skladom"; `exportRow: null` = variant ešte pred takým importom.
     readonly variantVisibility?: string;
     readonly exportRow?: number | null;
     readonly availabilityInStockText?: string;
@@ -145,7 +146,7 @@ export async function insertTestVariantForProduct(
     availabilityText: "Skladom",
     productVisibility: options.productVisibility ?? "visible",
     variantVisibility: options.variantVisibility ?? "",
-    exportRow: options.exportRow ?? null,
+    exportRow: options.exportRow === undefined ? 1 : options.exportRow,
     state: options.state ?? "sellable",
     firstSeenAt: new Date("2026-01-01T00:00:00Z"),
     lastSeenAt: new Date("2026-01-01T00:00:00Z"),

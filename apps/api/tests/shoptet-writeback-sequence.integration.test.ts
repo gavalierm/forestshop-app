@@ -212,7 +212,7 @@ describe("runShoptetWritebackSequence (end-to-end proti fixture)", () => {
       // ukončené P8 fáza 1 (jediná viditeľná veľkosť), fáza 2 (skrytie
       // ostatných), fáza 3 (vyprázdnenie availabilityInStock)
       expect(fixture.logEntryCount()).toBe(5);
-      // Obe veľkosti dnes viditeľné, poradie v exporte neuložené → prvá podľa kódu (P8/M).
+      // Obe veľkosti dnes viditeľné, rovnaké poradie v exporte → prvá podľa kódu (P8/M).
       expect(fixture.imports()).toEqual([
         { csv: "code;pairCode;stock;availabilityInStock;availabilityOutOfStock\r\nP7;;0;Skladom;Momentálne vypredané\r\n", applyEmptyValues: false },
         { csv: "code;pairCode;productVisibility;variantVisibility;stock;availabilityOutOfStock\r\nP8/M;8;detailOnly;1;0;Predaj skončil\r\n", applyEmptyValues: false },

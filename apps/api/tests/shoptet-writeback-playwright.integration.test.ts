@@ -201,6 +201,53 @@ describe("runShoptetImport (proti fixture, nikdy proti reálnemu Shoptetu)", () 
     TEST_TIMEOUT_MS,
   );
 
+  // „Aplikovať prázdne hodnoty" ako skrytý input s hodnotou 1: bežný import
+  // (voľba vypnutá) by inak vymazal každú hodnotu s prázdnou bunkou.
+  it(
+    "bežný import odmietne formulár, ktorého skryté pole applyEmptyValues posiela 1 (fail-closed)",
+    async () => {
+      fixture = await startShoptetFixture({ user: "manager", password: "tajneheslo", applyEmptyValuesField: "hidden-on" });
+      fixture.seedPastEntry();
+      const config = {
+        loginUrl: `${fixture.baseUrl}/admin/`,
+        importUrl: `${fixture.baseUrl}/admin/import-produktov/`,
+        logUrl: `${fixture.baseUrl}/admin/import-produktov/log/`,
+        user: "manager",
+        password: "tajneheslo",
+      };
+      const csv = buildWritebackCsv([{ code: "A", pairCode: "", internalNote: "https://x.example/a" }]);
+
+      await expect(runShoptetImport({ config, csv, expectedRows: 1, applyEmptyValues: false })).rejects.toThrow(/applyEmptyValues/);
+      expect(fixture.imports()).toEqual([]);
+      expect(fixture.logEntryCount()).toBe(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "formulár bez poľa applyEmptyValues: vyprázdňovací import sa nespustí, bežný pokračuje s predvolenou vypnutou voľbou",
+    async () => {
+      fixture = await startShoptetFixture({ user: "manager", password: "tajneheslo", applyEmptyValuesField: "none" });
+      fixture.seedPastEntry();
+      const config = {
+        loginUrl: `${fixture.baseUrl}/admin/`,
+        importUrl: `${fixture.baseUrl}/admin/import-produktov/`,
+        logUrl: `${fixture.baseUrl}/admin/import-produktov/log/`,
+        user: "manager",
+        password: "tajneheslo",
+      };
+      const csv = buildWritebackCsv([{ code: "A", pairCode: "", internalNote: "https://x.example/a" }]);
+
+      await expect(runShoptetImport({ config, csv, expectedRows: 1, applyEmptyValues: true })).rejects.toThrow(/prázdne hodnoty/);
+      expect(fixture.imports()).toEqual([]);
+
+      const outcome = await runShoptetImport({ config, csv, expectedRows: 1, applyEmptyValues: false, resultPollRetries: 3, resultPollWaitMs: 100 });
+      expect(outcome.ok).toBe(true);
+      expect(fixture.imports().map((i) => i.applyEmptyValues)).toEqual([false]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   it(
     "reports a hard Shoptet abort (no Spracované summary) as ok:false with the error detail surfaced",
     async () => {

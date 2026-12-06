@@ -69,6 +69,9 @@ describe("prepínanie Vypredané → Skladom", () => {
       readonly availabilityText?: string;
       // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: ručne vypnutá veľkosť (`restock/manual-off.ts`).
       readonly manualOffAt?: Date | null;
+      // Zmiešaný starý ukončený tvar (text „Predaj skončil" v jednom z polí).
+      readonly availabilityInStockText?: string;
+      readonly availabilityOutOfStockText?: string;
     } = {},
   ): Promise<void> => {
     const productKey = over.productKey ?? `prod-${code}`;
@@ -91,8 +94,8 @@ describe("prepínanie Vypredané → Skladom", () => {
       sizeLabel: over.sizeLabel ?? null,
       name: `Produkt ${code}`,
       stock: 0,
-      availabilityInStockText: "Skladom",
-      availabilityOutOfStockText: over.availabilityText ?? "Vypredané",
+      availabilityInStockText: over.availabilityInStockText ?? "Skladom",
+      availabilityOutOfStockText: over.availabilityOutOfStockText ?? over.availabilityText ?? "Vypredané",
       availabilityText: over.availabilityText ?? "Vypredané",
       productVisibility: over.productVisibility ?? "visible",
       state: over.state ?? "out_of_stock",
@@ -309,6 +312,19 @@ describe("prepínanie Vypredané → Skladom", () => {
 
     expect((await selectRestockCandidates(db, NOW)).picked.map((c) => c.variantCode)).toEqual(["M2"]);
     expect((await listRestockWaiting(db, NOW, { limit: 50, offset: 0 })).rows.map((r) => r.variantCode)).toEqual(["M2"]);
+  });
+
+  // Zmiešaný starý ukončený tvar: stav `out_of_stock` (pri zásobe 0 sa ukáže
+  // druhé pole), ale KTORÝKOĽVEK uložený text „skon" znamená ukončený predaj —
+  // restock ho nesmie vrátiť do predaja (aj predobjednávkovú vetvu).
+  it("nezapne variant, ktorého ktorýkoľvek uložený text dostupnosti hovorí „Predaj skončil“", async () => {
+    await seedSupplierStock();
+    await seedVariant("K1", { availabilityInStockText: "Predaj skončil", availabilityOutOfStockText: "Momentálne vypredané", availabilityText: "Momentálne vypredané" });
+    await seedVariant("K2", { availabilityOutOfStockText: "Predaj výrobku skončil", availabilityText: "Momentálne vypredané" });
+    await seedVariant("K3", { state: "sellable", availabilityText: "Predobjednávka", availabilityInStockText: "Predaj skončil" });
+    await seedVariant("K4", { availabilityText: "Momentálne vypredané" });
+
+    expect((await selectRestockCandidates(db, NOW)).picked.map((c) => c.variantCode)).toEqual(["K4"]);
   });
 
   it("neprepne variant, ktorý zmizol z exportu", async () => {

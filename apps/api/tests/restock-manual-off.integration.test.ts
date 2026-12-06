@@ -4,11 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
-import { afterEach, expect, it } from "vitest";
-import { pairingDecisions, productSupplierLinkOverrides, supplierStock, upozornenie, users, variants } from "../src/db/schema.js";
+import { afterEach, expect, it, vi } from "vitest";
+import { pairingDecisions, productSupplierLinkOverrides, restockEvents, shopProductUrl, supplierStock, upozornenie, users, variants } from "../src/db/schema.js";
 import { ingestCatalog, type ExportFetcher } from "../src/modules/catalog/ingest.js";
 import { DEFAULT_SNAPSHOT_LIMITS } from "../src/modules/catalog/validation.js";
 import { selectRestockCandidates } from "../src/modules/restock/queries.js";
+import { runRestock } from "../src/modules/restock/run.js";
+import type { ShoptetImportConfig } from "../src/modules/shoptet-writeback/config.js";
+import { resolveUpozornenie } from "../src/modules/upozornenia/service.js";
 import { withCleanDb } from "./helpers/db.js";
 
 // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: veľkosť, ktorej zásoba klesla na 0, kým ju dodávateľ
@@ -28,6 +31,14 @@ const NOW3 = new Date("2026-12-03T10:20:00Z");
 const LINK = "https://www.huntingshop.eu/wild-t-green-nohavice";
 const FOREST_LINK = "https://dodavatel.example/forest-1003";
 const FOREST_KEY = "0a486205-d9e7-11e0-92ec-e1ef0b66e031";
+// Žiadny test nesiahne na skutočný Shoptet — zápis restocku je vždy vlastná implementácia.
+const CONFIG: ShoptetImportConfig = {
+  loginUrl: "https://example.invalid/admin/",
+  importUrl: "https://example.invalid/admin/import-produktov/",
+  logUrl: "https://example.invalid/admin/import-produktov/log/",
+  user: "test",
+  password: "test",
+};
 
 /**
  * Nastaví jedno pole jedného záznamu fixtúry priamo v bajtoch (cp1250 → latin1
@@ -238,4 +249,107 @@ it("pokles zásoby produktu s rozhodnutím Párovania „Nie je skladom“ znač
   expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
   expect(await card("4859/58")).toBeUndefined();
   expect((await selectRestockCandidates(db, NOW2)).picked.map((c) => c.variantCode)).toContain("4859/58");
+});
+
+// Východisko označí PRESNE to, čo by restock v tej chvíli zapol (spoločné
+// `restockEligible` + `soldOutRestockBranch`): nie variant, ktorý feed hlási
+// „in stock", ani zmiešaný starý ukončený tvar (text „Predaj skončil" v
+// ktoromkoľvek uloženom poli, hoci stav je `out_of_stock`).
+it("východisko = podmienky restocku: vynechá feed „in stock“ aj uložený text „Predaj skončil“", async () => {
+  const { db, ingest, variant, card } = await setup();
+  await db.insert(supplierStock).values(
+    ["46", "58", "60"].map((sizeLabel) => ({ ...SUPPLIER_ROW, sizeLabel, availability: "available" as const })),
+  );
+  await db.insert(shopProductUrl).values({ code: "4859/60", url: "https://www.forestshop.sk/4859/", availability: "in stock", fetchedAt: NOW1 });
+  // 46: bežne vypredaná; 58: zmiešaný tvar (availabilityInStock „Predaj
+  // skončil", pri zásobe 0 sa zobrazí „Momentálne vypredané"); 60: feed in stock.
+  let csv = withField(withField(SELLING_58_60, "4859/46", "availabilityOutOfStock", "Momentálne vypredané"), "4859/46", "stock", "0");
+  // „č" v cp1250 je bajt 0xE8 = „è" v latin1, ktorým `withField` zapisuje.
+  csv = withField(withField(csv, "4859/58", "stock", "0"), "4859/58", "availabilityInStock", "Predaj skon\u00e8il");
+  csv = withField(csv, "4859/60", "stock", "0");
+
+  await ingest(csv, NOW1);
+  expect(await variant("4859/46")).toEqual({ state: "out_of_stock", manualOffAt: NOW1 });
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  expect(await variant("4859/60")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  expect(await card("4859/58")).toBeUndefined();
+  expect(await card("4859/60")).toBeUndefined();
+  // Restock ich nezapne tiež — východisko a výber kandidátov sa nerozišli.
+  const picked = (await selectRestockCandidates(db, NOW1)).picked.map((c) => c.variantCode);
+  expect(picked).not.toContain("4859/58");
+  expect(picked).not.toContain("4859/60");
+});
+
+// Rozhodnutie majiteľa 6. 12. 2026: „✓ Vybavené" na karte `velkost_vypnuta`
+// = veľkosť sa smie znova predávať. Zruší značku v tej istej transakcii, restock
+// ju potom zapne; bez nového poklesu zásoby sa znova neoznačí.
+it("Vybavené na karte vypnutej veľkosti zruší značku, restock ju smie zapnúť, ďalší import ju znova neoznačí; iný typ karty variant nemení", async () => {
+  const { db, ingest, variant, card } = await setup();
+  await ingest(SELLING_58_60, NOW1);
+  await db.insert(supplierStock).values({ ...SUPPLIER_ROW, sizeLabel: "58", availability: "available", checkedAt: NOW2, confirmedAt: new Date(NOW2.getTime() - 3_600_000) });
+  const dropped = withField(SELLING_58_60, "4859/58", "stock", "0");
+  await ingest(dropped, NOW2);
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: NOW2 });
+  expect((await card("4859/58"))?.details).toContain("klikni Vybavené");
+
+  const [user] = await db
+    .insert(users)
+    .values({ email: "operator@forestshop.sk", passwordHash: "x", displayName: "Operátor", role: "manazer" })
+    .returning({ id: users.id });
+  if (user === undefined) throw new Error("príprava zlyhala");
+  // Iný typ karty s rovnakým tvarom kľúča variant nemení (len velkost_vypnuta).
+  await db.update(variants).set({ manualOffAt: NOW2 }).where(eq(variants.code, "4859/60"));
+  const [other] = await db
+    .insert(upozornenie)
+    .values({ type: "nevyzdvihnuta_zasielka", source: "appka", title: "iná karta", dedupKey: "velkost-vypnuta:4859/60" })
+    .returning({ id: upozornenie.id });
+  if (other === undefined) throw new Error("príprava zlyhala");
+  expect(await resolveUpozornenie(db, { id: other.id, resolvedByUserId: user.id, now: NOW2 })).toBe(true);
+  expect((await variant("4859/60"))?.manualOffAt).toEqual(NOW2);
+
+  const [open] = await db.select({ id: upozornenie.id }).from(upozornenie).where(eq(upozornenie.dedupKey, "velkost-vypnuta:4859/58"));
+  if (open === undefined) throw new Error("karta chýba");
+  expect(await resolveUpozornenie(db, { id: open.id, resolvedByUserId: user.id, now: NOW3 })).toBe(true);
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  expect((await selectRestockCandidates(db, NOW3)).picked.map((c) => c.variantCode)).toContain("4859/58");
+
+  // Ďalší import bez nového poklesu zásoby: značka ani nová karta nevznikne.
+  await ingest(withField(dropped, "4859/46", "stock", "6"), NOW3);
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  const cards = await db.select({ resolvedAt: upozornenie.resolvedAt }).from(upozornenie).where(eq(upozornenie.dedupKey, "velkost-vypnuta:4859/58"));
+  expect(cards).toEqual([{ resolvedAt: NOW3 }]);
+});
+
+// Restock zapíše do DB zásobu 999999 hneď po potvrdení importu. Katalógový
+// import, ktorého export bol stiahnutý PRED týmto zápisom, ešte nesie 0 — to nie
+// je ručné vypnutie. Import stiahnutý PO zápise pokles zachytí ako doteraz.
+it("restock zapíše, potom import staršieho exportu so zásobou 0: žiadna značka ani karta; novší pokles sa zachytí", async () => {
+  const { db, ingest, variant, card } = await setup();
+  const start = new Date();
+  const at = (ms: number): Date => new Date(start.getTime() + ms);
+  const soldOut = withField(SELLING_58_60, "4859/58", "stock", "0");
+  // Prvý import (východisko) ešte bez potvrdenia dodávateľa — nič neoznačí.
+  await ingest(soldOut, at(-7_200_000));
+  await db.insert(supplierStock).values({ ...SUPPLIER_ROW, sizeLabel: "58", availability: "available", checkedAt: at(-3_600_000), confirmedAt: at(-3_600_000) });
+
+  const importToShoptet = vi.fn(() =>
+    Promise.resolve({ ok: true as const, processed: 1, updated: 1, failed: 0, errorDetail: null, rawResultText: "OK" }),
+  );
+  const result = await runRestock({ db, now: start, config: CONFIG, importToShoptet });
+  expect(result).toMatchObject({ status: "ok", codes: ["4859/58"] });
+  const [event] = await db.select({ at: restockEvents.at }).from(restockEvents).where(eq(restockEvents.variantCode, "4859/58"));
+  if (event === undefined) throw new Error("restock nezapísal udalosť");
+  const writtenAt = event.at.getTime() - start.getTime();
+
+  // Import začal (a export stiahol) minútu PRED potvrdením zápisu restocku.
+  await ingest(withField(soldOut, "4859/46", "stock", "6"), at(writtenAt - 60_000));
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  expect(await card("4859/58")).toBeUndefined();
+
+  // Export po zápise ukáže 999999; keď ju potom niekto vypne, pokles sa zachytí.
+  await ingest(withField(withField(soldOut, "4859/46", "stock", "7"), "4859/58", "stock", "999999"), at(writtenAt + 60_000));
+  expect(await variant("4859/58")).toEqual({ state: "sellable", manualOffAt: null });
+  await ingest(withField(soldOut, "4859/46", "stock", "8"), at(writtenAt + 120_000));
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: at(writtenAt + 120_000) });
+  expect((await card("4859/58"))?.resolvedAt).toBeNull();
 });
