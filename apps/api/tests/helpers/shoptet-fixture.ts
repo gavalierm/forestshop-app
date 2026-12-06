@@ -238,7 +238,7 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
   });
 
   const server = await new Promise<import("node:http").Server>((resolve) => {
-    const s = serve({ fetch: app.fetch, port: 0 }, () => {
+    const s = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, () => {
       resolve(s as unknown as import("node:http").Server);
     });
   });
