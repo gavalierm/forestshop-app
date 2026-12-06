@@ -10,6 +10,7 @@ import { pairingDecisions, pairingVariantLinks, products, productSupplierLinkOve
 import { PREORDER_MARKERS } from "../catalog/availability.js";
 import { FEED_IN_STOCK } from "../catalog/feed-cross-check.js";
 import { effectiveSupplierLinkSql } from "../orders/effective-supplier-link.js";
+import { SALE_ENDED_MARKER } from "../shop-availability/states.js";
 import {
   CONFIRMATION_MAX_AGE_HOURS,
   MAX_PER_RUN,
@@ -98,33 +99,85 @@ export function supplierConfirmedAvailable(now: Date): SQL {
 }
 
 /**
+ * ŽIADNY uložený text dostupnosti variantu (`availability_text`,
+ * `availability_in_stock_text`, `availability_out_of_stock_text`) neobsahuje
+ * značku „predaj skončil" (`SALE_ENDED_MARKER` — „Predaj skončil" aj
+ * historické „Predaj výrobku skončil"), bez ohľadu na `state`. Zmiešaný starý
+ * tvar (napr. `availabilityInStock` „Predaj skončil" a `availabilityOutOfStock`
+ * „Momentálne vypredané" pri zásobe 0) sa odvodí ako `out_of_stock`, ale
+ * zápis „predáva sa" by mu zásobou 999999 a textom Skladom vrátil predaj,
+ * ktorý majiteľ ukončil. Texty sú `notNull` (schema-catalog.ts).
+ */
+export const noSaleEndedText: SQL = and(
+  ...[variants.availabilityText, variants.availabilityInStockText, variants.availabilityOutOfStockText].map(
+    (column) => sql`lower(${column}) not like ${`%${SALE_ENDED_MARKER}%`}`,
+  ),
+) as SQL;
+
+/**
+ * issue 226: Shoptetov VLASTNÝ feed pre porovnávače NEHOVORÍ „in stock".
+ * Relevantné LEN pre vypredanú vetvu — tam je feed „in stock" skutočný rozpor
+ * (naše `out_of_stock` odvodenie sa vie mýliť, issue 219) a kandidátom sa
+ * variant nesmie stať, kým sa rozpor nevysvetlí. Pre predobjednávku sme
+ * `sellable`, takže feed „in stock" je ZHODA (`compareStateToFeed`), nie
+ * rozpor — vylúčiť na ňom kandidáta by ticho zahodilo predobjednávky (issue
+ * 526 review). Chýbajúci feed riadok (626 viditeľných variantov, issue 220)
+ * NIE JE rozpor. `IS NULL` musí byť explicitné — `!= 'in stock'` samo o sebe
+ * vyhodnotí NULL (žiadny feed riadok) na NULL, čo by WHERE ticho zahodilo.
+ * Dotaz musí mať LEFT JOIN `shop_product_url` na kód variantu.
+ */
+const feedNotInStock: SQL = or(isNull(shopProductUrl.availability), ne(shopProductUrl.availability, FEED_IN_STOCK)) as SQL;
+
+/** Vypredaná vetva výberu kandidátov: `out_of_stock` a feed nehlási „in stock". */
+export const soldOutRestockBranch: SQL = and(eq(variants.state, "out_of_stock"), feedNotInStock) as SQL;
+
+/**
+ * Podmienky, ktoré musí spĺňať KAŽDÝ variant, ktorý restock smie zapnúť (obe
+ * vetvy). JEDNA definícia pre výber kandidátov (`allRestockCandidates`) aj pre
+ * značku ručného vypnutia (`restock/manual-off.ts`), aby sa „čo by restock
+ * zapol" a „čo sa označí" nikdy nerozišli. Dotaz musí mať JOINy ako
+ * `allRestockCandidates` (`supplierStockOfVariant`).
+ */
+export function restockEligible(now: Date): SQL {
+  return and(
+    // `detailOnly`/`hidden`/… je vedomé „nepredávať" a nikdy sa neprebíja.
+    eq(variants.productVisibility, SELLABLE_VISIBILITY),
+    // Zapnúť niečo, čo Shoptet už nevidí, nedáva zmysel.
+    isNull(variants.missingSince),
+    // Ručne vypnutá veľkosť (`manual-off.ts`) sa automaticky nezapne.
+    isNull(variants.manualOffAt),
+    noSaleEndedText,
+    supplierConfirmedAvailable(now),
+  ) as SQL;
+}
+
+/**
  * Kandidát musí spĺňať VŠETKO naraz:
  *  - náš stav je `out_of_stock` (vypredané) ALEBO predobjednávka (issue 526:
  *    `sellable` + `availability_text` obsahuje „Predobjednávka") — už bežne
  *    predajný variant sa neprepína, z čoho plynie idempotencia: po prepnutí na
  *    „Skladom" ho ďalší katalógový import odvodí `sellable` bez predobjednávky,
  *    takže kandidátom prestane byť;
- *  - `product_visibility` je presne `visible` — `detailOnly`/`hidden`/…
- *    je vedomé „nepredávať" a nikdy sa neprebíja;
- *  - variant nechýba z exportu (`missing_since IS NULL`) — zapnúť niečo, čo
- *    Shoptet už nevidí, nedáva zmysel;
- *  - variant NIE JE ručne vypnutý (`manual_off_at IS NULL`, rozhodnutie
- *    rozhodnutie majiteľa 3. 12. 2026): zásoba mu klesla na 0, kým ho dodávateľ potvrdene mal — vypol ho
- *    človek alebo iná cesta, nie dodávateľ, takže ho automatika nezapne
- *    (namiesto toho je karta na Upozorneniach, `manual-off.ts`). Skrytá
- *    veľkosť (`variantVisibility` 0 = predaj skončil) je `discontinued`,
- *    takže ju vylúči už kotva na `state`;
- *  - dodávateľská linka má ÚSPEŠNÚ kontrolu (`ok`), dostupnosť `available`
- *    a potvrdenie nie staršie než `CONFIRMATION_MAX_AGE_HOURS`;
- *  - IBA pre VYPREDANÚ vetvu: Shoptetov VLASTNÝ feed pre porovnávače (issue
- *    226) NEHOVORÍ "in stock" — keď feed hlási skladom pre variant, ktorý MY
- *    vedieme ako vypredaný, naše odvodenie je podozrivé (presne trieda chyby z
- *    issue 219) a kandidátom sa nesmie stať, kým sa rozpor nevysvetlí.
- *    Chýbajúci feed riadok (626 viditeľných variantov, issue 220) NIE JE
- *    rozpor — kandidát sa vyberie ako predtým. Pre PREDOBJEDNÁVKU sa tento
- *    guard NEAPLIKUJE (issue 526): sme `sellable`, takže feed „in stock" je
- *    zhoda, nie rozpor — aplikovať ho by ticho zahodilo feedom-„in stock"
- *    predobjednávky.
+ *  - `restockEligible` (spoločné so značkou ručného vypnutia):
+ *    - `product_visibility` je presne `visible` — `detailOnly`/`hidden`/…
+ *      je vedomé „nepredávať" a nikdy sa neprebíja;
+ *    - variant nechýba z exportu (`missing_since IS NULL`) — zapnúť niečo, čo
+ *      Shoptet už nevidí, nedáva zmysel;
+ *    - variant NIE JE ručne vypnutý (`manual_off_at IS NULL`, rozhodnutie
+ *      majiteľa 3. 12. 2026): zásoba mu klesla na 0, kým ho dodávateľ
+ *      potvrdene mal — vypol ho človek alebo iná cesta, nie dodávateľ, takže
+ *      ho automatika nezapne (namiesto toho je karta na Upozorneniach,
+ *      `manual-off.ts`). Skrytá veľkosť (`variantVisibility` 0 = predaj
+ *      skončil) je `discontinued`, takže ju vylúči už kotva na `state`;
+ *    - žiadny uložený text dostupnosti neobsahuje „skon" (`noSaleEndedText`,
+ *      aj zmiešaný starý ukončený tvar s inak vypredaným stavom);
+ *    - dodávateľská linka má ÚSPEŠNÚ kontrolu (`ok`), dostupnosť `available`
+ *      a potvrdenie nie staršie než `CONFIRMATION_MAX_AGE_HOURS`;
+ *  - IBA pre VYPREDANÚ vetvu (`soldOutRestockBranch`): Shoptetov VLASTNÝ feed
+ *    pre porovnávače (issue 226) NEHOVORÍ "in stock" (`feedNotInStock`) —
+ *    keď feed hlási skladom pre variant, ktorý MY vedieme ako vypredaný, naše
+ *    odvodenie je podozrivé (presne trieda chyby z issue 219). Pre
+ *    PREDOBJEDNÁVKU sa tento guard NEAPLIKUJE (issue 526).
  *
  * `unknown` (stránka sa načítala, ale nič sa z nej nedalo vyčítať) ani
  * zlyhaná kontrola NIKDY neprepnú produkt — to je celý zmysel toho, že sme
@@ -157,17 +210,6 @@ async function allRestockCandidates(db: Database, now: Date): Promise<readonly R
   const isPreorderText =
     or(...PREORDER_MARKERS.map((marker) => sql`lower(${variants.availabilityText}) like ${`%${marker}%`}`)) ??
     sql`false`;
-
-  // issue 226: krížová kontrola proti Shoptetovmu feedu je relevantná LEN pre
-  // vypredanú vetvu — tam je feed „in stock" skutočný rozpor (naše
-  // `out_of_stock` odvodenie sa vie mýliť, issue 219). Pre predobjednávku sme
-  // `sellable`, takže feed „in stock" je ZHODA (`compareStateToFeed`), nie
-  // rozpor — vylúčiť na ňom kandidáta by ticho zahodilo predobjednávky, ktoré
-  // Shoptet vo feede hlási ako „in stock" (issue 526 review). Preto sa tento
-  // guard aplikuje IBA na `out_of_stock` vetvu nižšie. `IS NULL` musí byť
-  // explicitné — `!= 'in stock'` samo o sebe vyhodnotí NULL (žiadny feed
-  // riadok) na NULL, čo by WHERE ticho zahodilo.
-  const feedNotInStock = or(isNull(shopProductUrl.availability), ne(shopProductUrl.availability, FEED_IN_STOCK));
 
   const rows = await db
     .select({
@@ -217,19 +259,13 @@ async function allRestockCandidates(db: Database, now: Date): Promise<readonly R
         // `state='sellable'` zaručuje, že jednotlivo vypnutý predobjednávkový
         // variant (už `discontinued`, `availability.ts` kontroluje vypnutie
         // PRED textom) sa nikdy nezapne; `product_visibility='visible'` filter
-        // nižšie vylúči `detailOnly`. Idempotencia: po prepnutí je text
+        // (`restockEligible`) vylúči `detailOnly`. Idempotencia: po prepnutí je text
         // „Skladom" → LIKE nesedí → variant už nie je kandidátom. Feed-guard
-        // (`feedNotInStock`, issue 226) sa aplikuje IBA na vypredanú vetvu —
-        // pre predobjednávku je feed „in stock" zhoda, nie rozpor (viď jeho
-        // definíciu vyššie).
-        or(
-          and(eq(variants.state, "out_of_stock"), feedNotInStock),
-          and(eq(variants.state, "sellable"), isPreorderText),
-        ),
-        eq(variants.productVisibility, SELLABLE_VISIBILITY),
-        isNull(variants.missingSince),
-        isNull(variants.manualOffAt),
-        supplierConfirmedAvailable(now),
+        // (`soldOutRestockBranch`, issue 226) sa aplikuje IBA na vypredanú
+        // vetvu — pre predobjednávku je feed „in stock" zhoda, nie rozpor (viď
+        // `feedNotInStock` vyššie).
+        or(soldOutRestockBranch, and(eq(variants.state, "sellable"), isPreorderText)),
+        restockEligible(now),
       ),
     )
     // Stabilné poradie: najstaršie potvrdenie prvé, potom podľa kódu — pri

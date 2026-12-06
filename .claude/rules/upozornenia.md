@@ -425,5 +425,16 @@ paths:
   (`restock_manual_off_baseline`, `.claude/rules/supplier-stock.md`) zakladá
   karty tou istou cestou;
   ďalšie ručné vypnutie po vyriešení = nová karta. Odkaz vedie na stránku
-  dodávateľa. Štítky vo webe na všetkých štyroch miestach naraz
+  dodávateľa. **„✓ Vybavené" na tejto karte (a LEN na nej) zruší značku
+  `variant.manual_off_at`** (rozhodnutie majiteľa 6. 12. 2026):
+  `resolveUpozornenie` v JEDNEJ transakcii s vybavením karty, kód z dedupKey
+  (`VELKOST_VYPNUTA_DEDUP_PREFIX`), len pri prechode z nevybavenej (opakované
+  vybavenie starej karty nezruší značku novšej). Zámky v poradí variant →
+  karta, rovnako ako katalógový import (inak deadlock s importom). Restock
+  veľkosť pri najbližšom behu zapne; ak má ostať vypnutá, karta ostane
+  otvorená. Text karty: „Ak sa má predávať, klikni Vybavené – Vypredané →
+  Skladom ju pri najbližšom behu zapne (alebo ju zapni v Shoptete, karta sa
+  potom sama zatvorí). Ak má ostať vypnutá, kartu nechaj otvorenú." „Vrátiť
+  medzi otvorené" (`returnUpozornenieToOpen`) značku späť NEnastaví — kým ju
+  ďalší pokles zásoby neoznačí znova, restock veľkosť smie zapnúť. Štítky vo webe na všetkých štyroch miestach naraz
   (`TYPE_LABELS` Card aj ResolvedList, `LINK_LABELS`, `upozorneniaApi.ts` Zod enum).

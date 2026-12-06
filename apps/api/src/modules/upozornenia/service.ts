@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
-import { upozornenie } from "../../db/schema.js";
+import { upozornenie, variants } from "../../db/schema.js";
 import type { UpozornenieSourceValue, UpozornenieTypeValue } from "./queries.js";
 
 // `Pick<Database, ...>` (rovnaký dôvod ako `audit/service.ts`'s
@@ -168,18 +168,55 @@ export interface ResolveInput {
   readonly now: Date;
 }
 
+/** dedupKey karty `velkost_vypnuta` je `velkost-vypnuta:<kód variantu>` (`restock/manual-off.ts`). */
+export const VELKOST_VYPNUTA_DEDUP_PREFIX = "velkost-vypnuta:";
+
 // Vyriešenie si "vidí" kartu zároveň (`seenAt`, ak ešte nebola) — obsluha,
 // ktorá klikla "Vybavené", kartu tým pádom videla, aj keby predtým bola ešte
 // "Nové" (COALESCE zachová PÔVODNÝ čas videnia, ak už existoval).
+//
+// Karta `velkost_vypnuta` (rozhodnutie majiteľa 6. 12. 2026): „✓ Vybavené"
+// znamená „veľkosť sa smie znova predávať" — v TEJ ISTEJ transakcii zruší
+// značku `variant.manual_off_at` veľkosti z dedupKey, takže ju „Vypredané →
+// Skladom" pri najbližšom behu zapne. Len pri prechode z nevybavenej na
+// vybavenú (opakované vybavenie starej karty nezruší značku novšej) a LEN pri
+// tomto type — iné karty variant nemenia. Riadok karty sa zamkne (`FOR
+// UPDATE`), aby dve súbežné vybavenia nevideli obe „nevybavená". Variant sa
+// zamyká PRED kartou — v rovnakom poradí ako katalógový import (najprv
+// varianty, potom karty v `restock/manual-off.ts`), inak by vybavenie počas
+// importu mohlo s ním uviaznuť (deadlock). Typ ani dedupKey karty sa nemenia.
 export async function resolveUpozornenie(db: Database, input: ResolveInput): Promise<boolean> {
-  const [row] = await db.select({ seenAt: upozornenie.seenAt }).from(upozornenie).where(eq(upozornenie.id, input.id)).limit(1);
-  if (row === undefined) return false;
-  const result = await db
-    .update(upozornenie)
-    .set({ resolvedAt: input.now, resolvedByUserId: input.resolvedByUserId, seenAt: row.seenAt ?? input.now })
-    .where(eq(upozornenie.id, input.id))
-    .returning({ id: upozornenie.id });
-  return result.length > 0;
+  return db.transaction(async (tx) => {
+    const [card] = await tx
+      .select({ type: upozornenie.type, dedupKey: upozornenie.dedupKey })
+      .from(upozornenie)
+      .where(eq(upozornenie.id, input.id))
+      .limit(1);
+    if (card === undefined) return false;
+    const manualOffCode =
+      card.type === "velkost_vypnuta" && card.dedupKey?.startsWith(VELKOST_VYPNUTA_DEDUP_PREFIX) === true
+        ? card.dedupKey.slice(VELKOST_VYPNUTA_DEDUP_PREFIX.length)
+        : null;
+    if (manualOffCode !== null) {
+      await tx.select({ code: variants.code }).from(variants).where(eq(variants.code, manualOffCode)).for("update");
+    }
+    const [row] = await tx
+      .select({ seenAt: upozornenie.seenAt, resolvedAt: upozornenie.resolvedAt })
+      .from(upozornenie)
+      .where(eq(upozornenie.id, input.id))
+      .limit(1)
+      .for("update");
+    if (row === undefined) return false;
+    const result = await tx
+      .update(upozornenie)
+      .set({ resolvedAt: input.now, resolvedByUserId: input.resolvedByUserId, seenAt: row.seenAt ?? input.now })
+      .where(eq(upozornenie.id, input.id))
+      .returning({ id: upozornenie.id });
+    if (manualOffCode !== null && row.resolvedAt === null) {
+      await tx.update(variants).set({ manualOffAt: null }).where(eq(variants.code, manualOffCode));
+    }
+    return result.length > 0;
+  });
 }
 
 export interface PostponeInput {

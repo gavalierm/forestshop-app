@@ -101,7 +101,14 @@ paths:
   `availabilityOutOfStock` „Predaj skončil"; starý tvar s oboma textami tiež)
   je `discontinued`, takže ho restock nevyberie nikdy — kotva na `state`
   (`out_of_stock` alebo predobjednávkový `sellable`); restock ho preto
-  nikdy neprepíše na „Skladom".
+  nikdy neprepíše na „Skladom". Navyše `noSaleEndedText`
+  (`restock/queries.ts`): variant, ktorého KTORÝKOĽVEK uložený text
+  dostupnosti (`availability_text`, `availability_in_stock_text`,
+  `availability_out_of_stock_text`) obsahuje „skon", sa nevyberie bez ohľadu
+  na stav — zmiešaný starý tvar (napr. `availabilityInStock` „Predaj
+  skončil" a `availabilityOutOfStock` „Momentálne vypredané" pri zásobe 0)
+  sa inak odvodí ako `out_of_stock`. `restock_event.at` je okamih
+  POTVRDENÉHO zápisu (nie začiatok behu).
 - **Ručne vypnutá veľkosť sa NEZAPNE a nahlási sa (rozhodnutie majiteľa 3. 12. 2026,
   `restock/manual-off.ts`).** Signál „kto vypol": katalógový import zistí
   POKLES ZÁSOBY variantu z > 0 na <= 0 (nový stav `out_of_stock`; meria sa
@@ -113,21 +120,40 @@ paths:
   `velkost_vypnuta` (dedupKey `velkost-vypnuta:<code>`, odkaz na dodávateľa)
   v tej istej transakcii importu. Dodávateľ dostupnosť nemal / nevedel ju
   prečítať → vypnutie podľa dodávateľa, restock ho zapne ako doteraz. Značka
-  vzniká LEN pri `visible` produkte (iný restock aj tak nezapne) a NIKDY pri
+  vzniká LEN pri variante, ktorý by restock smel zapnúť — JEDNA podmienka
+  `restockEligible` (`restock/queries.ts`) pre výber kandidátov aj značku:
+  `visible` produkt, nechýba z exportu, bez značky, žiadny uložený text „skon",
+  dodávateľ potvrdene má. Pokles zásoby NEVYŽADUJE feed (`feedNotInStock`):
+  feed sa obnovuje raz denne a tesne po vypnutí ešte hlási „in stock" — s ním
+  by sa skutočné ručné vypnutie nezachytilo a po obnove feedu by ho restock
+  zapol; značka navyše je bezpečná. NIKDY pri
   produkte s rozhodnutím Párovania `unavailable`/`discontinued` — tam je
   pokles zásoby vlastný zápis appky (stavový zápis), nie ručné vypnutie, a
   restock ho smie zapnúť. Značka sa zruší a karta sa sama zatvorí, keď
   variant prejde do `sellable` (ručne alebo restockom) alebo `discontinued`
-  (predaj skončil). **Restock po potvrdenom úspechu zapíše vybraným kódom aj
-  `variant.stock = 999999`** (`state` ostáva na importe) — inak by v DB ostala
-  stará nula a ručné vypnutie hneď po prepnutí by import nezachytil ako pokles.
+  (predaj skončil). **„✓ Vybavené" na karte zruší značku** (rozhodnutie
+  majiteľa 6. 12. 2026: majiteľ veľkosti vypína, keď produkt už nechce
+  predávať, hoci ho dodávateľ má) — `resolveUpozornenie` v tej istej
+  transakcii ako vybavenie karty, LEN pri type `velkost_vypnuta` a LEN pri
+  prechode z nevybavenej (kód z dedupKey); restock ju pri najbližšom behu
+  zapne. Ak má ostať vypnutá, karta ostane otvorená. Znova sa bez nového
+  poklesu zásoby neoznačí (v DB má zásobu 0, východisko je jednorazové).
+  **Restock po potvrdenom úspechu zapíše vybraným kódom aj
+  `variant.stock = 999999`** (`state` ostáva na importe; v jednej transakcii
+  so záznamom `restock_event`) — inak by v DB ostala stará nula a ručné
+  vypnutie hneď po prepnutí by import nezachytil ako pokles. **Zápis restocku
+  nie je pokles:** `findStockDrops` vynechá kód, ktorému restock potvrdil
+  zápis (`restock_event.at`) v okamihu začiatku katalógového importu
+  (`options.now`, zachytený PRED stiahnutím exportu) alebo neskôr — export
+  stiahnutý pred zápisom ešte nesie starú 0.
   **Jednorazové východisko pri nasadení** (`applyManualOffBaseline`): veľkosti
   vypnuté PRED nasadením pokles zásoby nemajú; PRVÝ prijatý katalógový import
   po nasadení (riadok `restock_manual_off_baseline` ešte neexistuje — vloží ho
   ten istý import v svojej transakcii, `ON CONFLICT DO NOTHING`) označí PO
-  zápise variantov (nové odvodenie) a označení chýbajúcich každý
-  `out_of_stock` variant na `visible` produkte, ktorý dodávateľ potvrdene má
-  — tá istá cesta, podmienky aj dedupKey. Okamih určuje riadok v DB, nie čas
+  zápise variantov (nové odvodenie) a označení chýbajúcich PRESNE tie
+  varianty, ktoré by restock v tej chvíli zapol vo vypredanej vetve
+  (`soldOutRestockBranch` vrátane `feedNotInStock` + `restockEligible`) —
+  tá istá cesta, podmienky aj dedupKey. Okamih určuje riadok v DB, nie čas
   ani migrácia (v čase migrácie má DB ešte staré odvodenie stavu); rollback
   importu vráti aj riadok. Tabuľka je v `TRUNCATE` zozname testov, takže
   východisko beží pri prvom importe KAŽDÉHO testu. `allRestockCandidates` má `manual_off_at IS NULL`,

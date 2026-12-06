@@ -52,12 +52,34 @@ export function defaultAvailabilityText(stock: number): AvailabilityName {
 }
 
 // „Predaj skončil" aj historické „Predaj výrobku skončil" (starý export) —
-// značka bez diakritiky, porovnáva sa nad `toLowerCase()` textom.
-const SALE_ENDED_MARKER = "skon";
+// značka bez diakritiky, porovnáva sa nad `toLowerCase()` textom (v SQL nad
+// `lower(...)`, `restock/queries.ts`'s `noSaleEndedText`).
+export const SALE_ENDED_MARKER = "skon";
 
 /** Text dostupnosti hovorí „predaj skončil" (nový aj historický tvar). */
 export function isSaleEndedText(text: string): boolean {
   return text.toLowerCase().includes(SALE_ENDED_MARKER);
+}
+
+/** Uložené údaje VEĽKOSTI (variantu) z posledného katalógového importu. */
+export interface StoredVariantAvailability {
+  readonly variantVisibility: string;
+  readonly availabilityText: string;
+  readonly availabilityInStockText: string;
+  readonly availabilityOutOfStockText: string;
+}
+
+/**
+ * Predaj VEĽKOSTI skončil: skrytá veľkosť (`variantVisibility` "0") alebo
+ * KTORÝKOĽVEK uložený text dostupnosti hovorí „predaj skončil" (aj zmiešaný
+ * starý tvar). Na rozdiel od `state` nezávisí od viditeľnosti PRODUKTU —
+ * vypredaná veľkosť skrytého produktu je `discontinued`, ale ukončená nie je.
+ */
+export function isSaleEndedVariant(variant: StoredVariantAvailability): boolean {
+  return (
+    variant.variantVisibility === "0" ||
+    [variant.availabilityText, variant.availabilityInStockText, variant.availabilityOutOfStockText].some(isSaleEndedText)
+  );
 }
 
 /**
@@ -94,7 +116,6 @@ const WRITES: Readonly<Record<ShopWriteState, AvailabilityWrite>> = {
 export function availabilityWrite(state: ShopWriteState): AvailabilityWrite {
   return WRITES[state];
 }
-
 
 /** Variant ukončeného produktu, ako ho pozná posledný katalógový import. */
 export interface SaleEndedVariantCandidate {

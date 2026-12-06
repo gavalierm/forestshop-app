@@ -36,9 +36,11 @@ export type StateWritebackRunResult =
  *
  * Riadky s rôznou sadou stĺpcov (vypredané / ukončené s `productVisibility` /
  * ukončené bez neho, `csv.ts`) idú ako SAMOSTATNÉ importy — jeden súbor má
- * jednu hlavičku a prázdna bunka by v Shoptete hodnotu vymazala. Všetky
- * riadky jedného produktu sú vždy v jednej skupine, takže `stateSyncedAt` sa
- * označuje po skupinách hneď po jej potvrdenom úspechu. Mäkké zlyhanie
+ * jednu hlavičku a súbor nenesie prázdne bunky (s applyEmptyValues 0 ich
+ * Shoptet ignoruje, s applyEmptyValues 1 by hodnotu vymazali — `csv.ts`);
+ * najviac 5 skupín v prvej fáze a 2 v druhej. Všetky riadky jedného produktu
+ * jednej fázy sú vždy v jednej skupine, takže `stateSyncedAt` sa označuje po
+ * skupinách hneď po jej potvrdenom úspechu. Mäkké zlyhanie
  * (`{ok:false}`, Log ukázal chybu) skupinu len neoznačí a pokračuje ďalšou —
  * otrávená skupina tak neblokuje ostatné (issue 465); tvrdé zlyhanie
  * (výnimka — prihlásenie, blok Shoptetu) beh zastaví, ďalší pokus by dopadol
@@ -65,7 +67,7 @@ export async function runShoptetStateWriteback(
   now: Date,
 ): Promise<StateWritebackRunResult> {
   const { productKeys, noopProductKeys, rows, clearInStockRows } = await selectChangedStateDecisions(db);
-  // Produkt bez riadku na zápis (všetky živé varianty už ukončené) — niet čo
+  // Produkt bez riadku na zápis (všetky živé veľkosti už ukončené) — niet čo
   // poslať, označí sa hneď, inak by sa vyberal donekonečna.
   await markStateSynced(db, noopProductKeys, now);
   if (rows.length === 0) return { status: "nothing_changed" };

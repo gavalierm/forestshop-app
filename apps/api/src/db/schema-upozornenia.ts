@@ -35,9 +35,12 @@ export const upozornenieType = pgEnum("upozornenie_type", [
   "shoptet_blokovanie",
   // Veľkosť vypnutá (zásoba klesla na 0), hoci ju dodávateľ v tom čase
   // potvrdene mal — „Vypredané → Skladom" ju nezapne, operátor posúdi
-  // (rozhodnutie majiteľa 3. 12. 2026, `restock/manual-off.ts`). ZNOVA-OHLÁSITEĽNÁ kategória
-  // (#268 rodina), dedupKey `velkost-vypnuta:<code>`; karta sa sama zatvorí,
-  // keď variant znova prejde do `sellable`.
+  // (rozhodnutie majiteľa 3. 12. 2026, `restock/manual-off.ts`).
+  // ZNOVA-OHLÁSITEĽNÁ kategória (#268 rodina), dedupKey
+  // `velkost-vypnuta:<code>`; karta sa sama zatvorí, keď variant znova prejde
+  // do `sellable` alebo `discontinued`. „✓ Vybavené" na tejto karte zruší
+  // značku `variant.manual_off_at` (rozhodnutie majiteľa 6. 12. 2026,
+  // `resolveUpozornenie`) — restock ju potom smie zapnúť.
   "velkost_vypnuta",
 ]);
 export const upozornenieSource = pgEnum("upozornenie_source", ["vlastne", "appka"]);

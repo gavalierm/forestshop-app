@@ -9,6 +9,7 @@ import { logFeedConflictsAfterImport } from "./feed-cross-check.js";
 import { redactSourceLabel } from "./fetcher.js";
 import { mapRow, type RowIssue, type VariantRecord } from "./map-row.js";
 import { storeRawSnapshot } from "./raw-store.js";
+import { upsertVariantBatch } from "./upsert-variants.js";
 import {
   CONSEQUENCE,
   DEFAULT_SNAPSHOT_LIMITS,
@@ -388,80 +389,14 @@ export async function ingestCatalog(
           });
       }
 
-      // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: pokles zásoby z > 0 na 0 sa musí zmerať PRED
-      // prepisom variantov (`restock/manual-off.ts`).
-      const droppedCodes = await findStockDrops(tx, records);
+      // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: pokles zásoby z > 0
+      // na 0 sa musí zmerať PRED prepisom variantov (`restock/manual-off.ts`).
+      // `options.now` je okamih pred stiahnutím exportu — zápisy restocku
+      // potvrdené odvtedy export ešte nevidí a za pokles sa nerátajú.
+      const droppedCodes = await findStockDrops(tx, records, options.now);
 
       for (const batch of chunk(records, INGEST_BATCH_SIZE)) {
-        await tx
-          .insert(variants)
-          .values(
-            batch.map((record) => ({
-              // Polia sa vypisujú EXPLICITNE, nie `...record` (minor, review
-              // task-5-fix-1) — `record.supplier`/`record.internalNote`
-              // patria stĺpcu `product`, nie `variant`; predtým to fungovalo
-              // len preto, že ORM neznáme kľúče ticho zahodí.
-              code: record.code,
-              productKey: record.productKey,
-              guid: record.guid,
-              sizeLabel: record.sizeLabel,
-              pairCode: record.pairCode,
-              externalCode: record.externalCode,
-              name: record.name,
-              currency: record.currency,
-              price: record.price,
-              standardPrice: record.standardPrice,
-              purchasePrice: record.purchasePrice,
-              actionPrice: record.actionPrice,
-              actionFrom: record.actionFrom,
-              actionUntil: record.actionUntil,
-              percentVat: record.percentVat,
-              includingVat: record.includingVat,
-              stock: record.stock,
-              availabilityInStockText: record.availabilityInStockText,
-              availabilityOutOfStockText: record.availabilityOutOfStockText,
-              availabilityText: record.availabilityText,
-              productVisibility: record.productVisibility,
-              // surová viditeľnosť a poradie riadku — výber viditeľnej veľkosti ukončeného produktu
-              variantVisibility: record.variantVisibility, exportRow: record.exportRow,
-              state: record.state,
-              firstSeenAt: options.now,
-              lastSeenAt: options.now,
-              lastSeenSnapshotId: snapshotId,
-              missingSince: null,
-            })),
-          )
-          .onConflictDoUpdate({
-            target: variants.code,
-            set: {
-              productKey: sql`excluded.product_key`,
-              guid: sql`excluded.guid`,
-              sizeLabel: sql`excluded.size_label`,
-              pairCode: sql`excluded.pair_code`,
-              externalCode: sql`excluded.external_code`,
-              name: sql`excluded.name`,
-              currency: sql`excluded.currency`,
-              price: sql`excluded.price`,
-              standardPrice: sql`excluded.standard_price`,
-              purchasePrice: sql`excluded.purchase_price`,
-              actionPrice: sql`excluded.action_price`,
-              actionFrom: sql`excluded.action_from`,
-              actionUntil: sql`excluded.action_until`,
-              percentVat: sql`excluded.percent_vat`,
-              includingVat: sql`excluded.including_vat`,
-              stock: sql`excluded.stock`,
-              availabilityInStockText: sql`excluded.availability_in_stock_text`,
-              availabilityOutOfStockText: sql`excluded.availability_out_of_stock_text`,
-              availabilityText: sql`excluded.availability_text`,
-              productVisibility: sql`excluded.product_visibility`,
-              variantVisibility: sql`excluded.variant_visibility`, exportRow: sql`excluded.export_row`,
-              state: sql`excluded.state`,
-              lastSeenAt: options.now,
-              lastSeenSnapshotId: snapshotId,
-              // Variant, ktorý sa vrátil, prestáva chýbať.
-              missingSince: null,
-            },
-          });
+        await upsertVariantBatch(tx, batch, snapshotId, options.now);
       }
 
       const missing = await tx
@@ -477,7 +412,9 @@ export async function ingestCatalog(
       const manualOff = await applyManualOff(tx, droppedCodes, options.now);
 
       for (const batch of chunk(issues, INGEST_BATCH_SIZE)) {
-        await tx.insert(ingestIssues).values(batch.map((issue) => ({ ...issue, snapshotId, at: options.now })));
+        await tx
+          .insert(ingestIssues)
+          .values(batch.map((issue) => ({ ...issue, snapshotId, at: options.now })));
       }
 
       log.info(

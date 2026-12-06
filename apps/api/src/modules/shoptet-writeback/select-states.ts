@@ -2,17 +2,20 @@ import { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { pairingDecisions, variants } from "../../db/schema.js";
 import { log } from "../../logger.js";
-import { availabilityWrite, pickVisibleSaleEndedVariant } from "../shop-availability/states.js";
-import type { StateCsvRow, StateWritebackStatus } from "./csv.js";
+import { availabilityWrite, isSaleEndedVariant, pickVisibleSaleEndedVariant } from "../shop-availability/states.js";
+import type { StateCsvRow } from "./csv.js";
+
+/** Terminálne rozhodnutia Párovania, ktoré majú stavový zápis. */
+type StateWritebackStatus = "unavailable" | "discontinued";
 
 export interface SelectedStateWriteback {
   /** productKey of every decision with at least one row below — marked
    * `stateSyncedAt` after a CONFIRMED successful import of its rows
    * (run-state-writeback.ts). */
   readonly productKeys: readonly string[];
-  /** Rozhodnutie „Nie je skladom" pre produkt, ktorého VŠETKY živé varianty
-   * sú už ukončené (`discontinued`) — nie je čo zapísať, smie sa označiť
-   * hneď (inak by sa vyberalo donekonečna). */
+  /** Rozhodnutie „Nie je skladom" pre produkt, ktorého VŠETKY živé veľkosti
+   * sú už ukončené (`isSaleEndedVariant`) — nie je čo zapísať, smie sa
+   * označiť hneď (inak by sa vyberalo donekonečna). */
   readonly noopProductKeys: readonly string[];
   /** Riadky pre buildStatesCsv — každý nesie len stĺpce, ktoré pre svoj
    * produkt mení (`groupStateRowsByColumns` ich rozdelí na importy). */
@@ -43,21 +46,25 @@ interface DecisionVariant {
   readonly productVisibility: string;
   readonly variantVisibility: string;
   readonly exportRow: number | null;
+  readonly availabilityText: string;
   readonly availabilityInStockText: string;
+  readonly availabilityOutOfStockText: string;
 }
 
 /**
- * „📦 Nie je skladom" → vypredané (`availabilityWrite("sold_out")`) pre KAŽDÝ
- * NEukončený variant produktu. Ukončený variant (`discontinued` — skrytá
- * veľkosť alebo „Predaj skončil") sa nedotkne, inak by sa mu prepísal text
- * „Predaj skončil". `productVisibility` sa NEPOSIELA (predtým `visible` zobrazilo
- * aj produkt, ktorý majiteľ skryl).
+ * „📦 Nie je skladom" → vypredané (`availabilityWrite("sold_out")`) pre KAŽDÚ
+ * NEukončenú veľkosť produktu. Ukončená VEĽKOSŤ (`isSaleEndedVariant` —
+ * skrytá veľkosť alebo uložený text „Predaj skončil") sa nedotkne, inak by sa
+ * jej prepísal text „Predaj skončil". Rozhoduje veľkosť, nie `state`: vypredaná
+ * veľkosť SKRYTÉHO/blokovaného produktu je `discontinued` len kvôli
+ * viditeľnosti produktu a zásobu 0 dostať musí. `productVisibility` sa
+ * NEPOSIELA (predtým `visible` zobrazilo aj produkt, ktorý majiteľ skryl).
  */
 function unavailableRows(productVariants: readonly DecisionVariant[]): StateCsvRow[] {
   const write = availabilityWrite("sold_out");
   return productVariants
-    .filter((v) => v.state !== "discontinued")
-    .map((v) => ({ productKey: v.productKey, code: v.code, pairCode: v.pairCode ?? "", status: v.status, ...write }));
+    .filter((v) => !isSaleEndedVariant(v))
+    .map((v) => ({ productKey: v.productKey, code: v.code, pairCode: v.pairCode ?? "", ...write }));
 }
 
 /**
@@ -80,7 +87,6 @@ function discontinuedRows(productVariants: readonly DecisionVariant[]): StateCsv
     productKey: v.productKey,
     code: v.code,
     pairCode: v.pairCode ?? "",
-    status: v.status,
     ...write,
     ...(keepsPage ? { productVisibility: "detailOnly" as const } : {}),
     ...(hasVariants ? { variantVisibility: v.code === visible.code ? ("1" as const) : ("0" as const) } : {}),
@@ -112,7 +118,9 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
       productVisibility: variants.productVisibility,
       variantVisibility: variants.variantVisibility,
       exportRow: variants.exportRow,
+      availabilityText: variants.availabilityText,
       availabilityInStockText: variants.availabilityInStockText,
+      availabilityOutOfStockText: variants.availabilityOutOfStockText,
       status: pairingDecisions.status,
       productKey: pairingDecisions.productKey,
     })
@@ -142,12 +150,22 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
 
   const productKeys: string[] = [];
   const noopProductKeys: string[] = [];
+  const awaitingImportProductKeys: string[] = [];
   const stateRows: StateCsvRow[] = [];
   const clearInStockRows: ClearInStockRow[] = [];
   for (const [productKey, productVariants] of byProduct) {
     const first = productVariants[0];
     if (first === undefined) continue;
     const discontinued = first.status === "discontinued";
+    // Poistka pred prvým importom po nasadení: variant bez uloženého poradia
+    // riadku (`export_row` NULL — ešte nebol importovaný so stĺpcami
+    // `variant_visibility`/`export_row`) nedáva podklad na výber JEDINEJ
+    // viditeľnej veľkosti (`pickVisibleSaleEndedVariant`). Produkt sa preskočí
+    // a NEoznačí — ďalší beh po katalógovom importe ho zapíše.
+    if (discontinued && productVariants.some((v) => v.exportRow === null)) {
+      awaitingImportProductKeys.push(productKey);
+      continue;
+    }
     const emitted = discontinued ? discontinuedRows(productVariants) : unavailableRows(productVariants);
     if (emitted.length === 0) {
       noopProductKeys.push(productKey);
@@ -165,7 +183,13 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
   if (noopProductKeys.length > 0) {
     log.warn(
       { noopProductKeys },
-      "shoptet stavový zápis: „Nie je skladom“ pre produkt, ktorého všetky živé varianty sú ukončené — nič sa nezapíše, označí sa ako synchronizované",
+      "shoptet stavový zápis: „Nie je skladom“ pre produkt, ktorého všetky živé veľkosti sú ukončené (skrytá veľkosť alebo text Predaj skončil) — nič sa nezapíše, označí sa ako synchronizované",
+    );
+  }
+  if (awaitingImportProductKeys.length > 0) {
+    log.warn(
+      { awaitingImportProductKeys },
+      "shoptet stavový zápis: „Už sa nebude predávať“ pre produkt s variantom bez uloženého poradia exportu (pred prvým katalógovým importom so stĺpcom export_row) — preskočené, neoznačené, zapíše sa po ďalšom importe",
     );
   }
 

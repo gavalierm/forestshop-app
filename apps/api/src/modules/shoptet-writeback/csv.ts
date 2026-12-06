@@ -2,10 +2,13 @@
  * Shoptet bulk-import CSV — presne dialekt overený naživo v sesterskom
  * projekte `parovanie_produktov` (`src/parovanie/writer.py`'s
  * `shoptet_writer`/`write_import`): UTF-8 s BOM, `;` oddeľovač, CRLF, hlavička
- * `code;pairCode;internalNote`. Shoptet PREPÍŠE prítomný-ale-prázdny stĺpec
- * (vymaže existujúcu hodnotu) — preto tento súbor nesie LEN tieto tri
- * stĺpce, nikdy viac (issue 122's zadanie: "iba také stĺpce, ktoré chce
- * zmeniť" + párovacie stĺpce).
+ * `code;pairCode;internalNote`. Prázdnu bunku Shoptet pri importe bez voľby
+ * „aplikovať prázdne hodnoty" (`applyEmptyValues` 0, tak idú všetky bežné
+ * importy appky) ignoruje a hodnota ostane; s `applyEmptyValues` 1 ju
+ * vymaže (`seoTitle`, overené 28. 11. 2026). Súbor preto nesie LEN stĺpce,
+ * ktoré chce zmeniť, nikdy viac (issue 122's zadanie: "iba také stĺpce, ktoré
+ * chce zmeniť" + párovacie stĺpce) — výsledok tak nezávisí od nastavenia
+ * voľby vo formulári.
  */
 
 import { assertValidAvailabilityName } from "../shop-availability/states.js";
@@ -132,10 +135,11 @@ export function buildRestockCsv(rows: readonly RestockCsvRow[]): Buffer {
 // kombinovaný s linkovým vyššie. Stĺpce sú DISJUNKTNÉ od `WritebackRow` (žiadny
 // `internalNote`), ale ZÁMERNE v tomto súbore a cez to isté `dataRowToLine`.
 //
-// Riadok nesie LEN stĺpce, ktoré pre daný produkt meníme — prázdna bunka nie
-// je spoľahlivé „nemeniť" (pri bežnom importe ju Shoptet pri väčšine stĺpcov
-// ignoruje, pri niektorých, napr. `seoTitle`, hodnotu vymaže) a vyprázdniť
-// pole vie iba import s applyEmptyValues 1 (`buildClearInStockCsv`). Preto:
+// Riadok nesie LEN stĺpce, ktoré pre daný produkt meníme, a žiadne prázdne
+// bunky: prázdnu bunku Shoptet pri importe s applyEmptyValues 0 ignoruje, ale
+// s applyEmptyValues 1 hodnotu vymaže (`seoTitle`, overené 28. 11. 2026) —
+// „nemeniť" tak nesmie závisieť od voľby vo formulári. Vyprázdniť pole vie
+// iba import s applyEmptyValues 1 (`buildClearInStockCsv`). Preto:
 //  - „Nie je skladom" → `stock;availabilityInStock;availabilityOutOfStock`
 //    (vypredané, `availabilityWrite("sold_out")`), BEZ `productVisibility`
 //    (predtým `visible` zobrazilo aj produkt, ktorý majiteľ skryl);
@@ -149,14 +153,11 @@ export function buildRestockCsv(rows: readonly RestockCsvRow[]): Buffer {
 // Riadky s rôznou sadou stĺpcov nemôžu byť v jednom súbore (jedna hlavička) —
 // `groupStateRowsByColumns` ich rozdelí na samostatné importy
 // (`run-state-writeback.ts`).
-export type StateWritebackStatus = "unavailable" | "discontinued";
-
 export interface StateCsvRow {
   /** Produkt riadku — nejde do CSV, slúži na označenie `stateSyncedAt` po úspechu. */
   readonly productKey: string;
   readonly code: string;
   readonly pairCode: string;
-  readonly status: StateWritebackStatus;
   readonly stock: number;
   /** Prázdne = stĺpec sa v tomto importe NEPOSIELA (ukončený riadok, pole
    * vyprázdni až `buildClearInStockCsv`). */

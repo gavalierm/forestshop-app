@@ -86,16 +86,24 @@ export async function runRestockLocked(options: RunRestockOptions): Promise<Rest
     };
   }
 
-  await recordEvents(db, now, picked);
-  // Zásoba zapísaná do Shoptetu aj v našej DB (`state` ostáva na katalógovom
-  // importe): keď niekto veľkosť hneď po prepnutí ručne vypne (zásoba 0), ďalší
-  // import uvidí POKLES zásoby a označí ju ako ručne vypnutú
-  // (`restock/manual-off.ts`) — bez toho by v DB ostala stará nula a pokles by
-  // sa nezachytil, takže by ju restock znova zapol.
-  await db
-    .update(variants)
-    .set({ stock: selling.stock })
-    .where(inArray(variants.code, picked.map((candidate) => candidate.variantCode)));
+  // Okamih POTVRDENÉHO zápisu (nie `now` začiatku behu — medzi ním a
+  // potvrdením je výber, prihlásenie a import do Shoptetu, pri reťazenom behu
+  // aj čakanie). Katalógový import podľa neho rozozná, či jeho export zápis už
+  // vidí (`findStockDrops` v `restock/manual-off.ts`), preto skutočný čas.
+  const writtenAt = new Date();
+  await db.transaction(async (tx) => {
+    await recordEvents(tx, writtenAt, picked);
+    // Zásoba zapísaná do Shoptetu aj v našej DB (`state` ostáva na katalógovom
+    // importe): keď niekto veľkosť hneď po prepnutí ručne vypne (zásoba 0),
+    // ďalší import uvidí POKLES zásoby a označí ju ako ručne vypnutú
+    // (`restock/manual-off.ts`) — bez toho by v DB ostala stará nula a pokles
+    // by sa nezachytil, takže by ju restock znova zapol. V jednej transakcii so
+    // záznamom prepnutia: import, ktorý vidí 999999, vidí aj `restock_event`.
+    await tx
+      .update(variants)
+      .set({ stock: selling.stock })
+      .where(inArray(variants.code, picked.map((candidate) => candidate.variantCode)));
+  });
   return {
     status: "ok",
     switched: picked.length,
@@ -104,10 +112,10 @@ export async function runRestockLocked(options: RunRestockOptions): Promise<Rest
   };
 }
 
-async function recordEvents(db: Database, now: Date, picked: readonly RestockCandidate[]): Promise<void> {
+async function recordEvents(db: Pick<Database, "insert">, writtenAt: Date, picked: readonly RestockCandidate[]): Promise<void> {
   await db.insert(restockEvents).values(
     picked.map((candidate) => ({
-      at: now,
+      at: writtenAt,
       variantCode: candidate.variantCode,
       pairCode: candidate.pairCode,
       productName: candidate.productName,

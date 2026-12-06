@@ -418,13 +418,20 @@ paths:
   Round-trip test (`states.test.ts`): každý zapísaný stav `deriveVariantState`
   pri ďalšom importe prečíta ako ten istý stav.
 - **Stavový zápis z Párovania (od 3. 12. 2026) posiela LEN stĺpce, ktoré pre
-  daný produkt mení — prázdna bunka by v Shoptete hodnotu vymazala.**
-  „📦 Nie je skladom" → pre každý NEukončený variant (`state ≠ discontinued`)
+  daný produkt mení, a žiadne prázdne bunky.** Prázdnu bunku Shoptet pri
+  importe s `applyEmptyValues` 0 (všetky bežné importy appky) ignoruje a
+  hodnota ostane; s `applyEmptyValues` 1 ju vymaže (`seoTitle`, overené
+  28. 11. 2026) — „nemeniť" tak nesmie závisieť od voľby vo formulári.
+  „📦 Nie je skladom" → pre každú NEukončenú VEĽKOSŤ
   `code;pairCode;stock;availabilityInStock;availabilityOutOfStock` =
   `0;Skladom;Momentálne vypredané`, BEZ `productVisibility` (predtým `visible`
-  zobrazilo aj produkt, ktorý majiteľ skryl); ukončené varianty sa nedotknú
-  (prepísal by sa im text „Predaj skončil"); produkt so všetkými živými
-  variantmi ukončenými nemá čo zapísať a označí sa hneď (`noopProductKeys`).
+  zobrazilo aj produkt, ktorý majiteľ skryl). Ukončená veľkosť
+  (`isSaleEndedVariant`: `variant_visibility` "0" alebo KTORÝKOĽVEK uložený
+  text dostupnosti obsahuje „skon") sa nedotkne (prepísal by sa jej text
+  „Predaj skončil"). Rozhoduje VEĽKOSŤ, nie `state`: vypredaná veľkosť
+  skrytého/blokovaného produktu je `discontinued` len kvôli viditeľnosti
+  produktu a zásobu 0 dostane. Produkt so všetkými živými veľkosťami
+  ukončenými nemá čo zapísať a označí sa hneď (`noopProductKeys`).
   „🚫 Už sa nebude predávať" (rozhodnutie majiteľa 5. 12. 2026) → všetky živé
   varianty `stock=0` a `availabilityOutOfStock` „Predaj skončil", BEZ stĺpca
   `availabilityInStock` (to pole má byť PRÁZDNE a vyprázdni ho tretia fáza,
@@ -438,10 +445,15 @@ paths:
   katalógový import (migrácia 0070);
   `productVisibility=detailOnly` LEN keď je produkt dnes `visible`/`detailOnly`
   (skrytý/blokovaný ostáva, stĺpec sa preň neposiela). Produkt bez variantov
-  (prázdny `pairCode`) `variantVisibility` nedostane. **Jedna hlavička na
+  (prázdny `pairCode`) `variantVisibility` nedostane. **Poistka pred prvým
+  importom so stĺpcami `variant_visibility`/`export_row`:** ukončený produkt,
+  ktorý má živý variant s `export_row` NULL (ešte nebol importovaný s novým
+  stĺpcom), sa preskočí, NEoznačí a zaloguje (`awaitingImportProductKeys`) —
+  ďalší beh po katalógovom importe ho zapíše. **Jedna hlavička na
   súbor** → `groupStateRowsByColumns` rozdelí riadky podľa sady stĺpcov na
-  SAMOSTATNÉ importy (najviac 4 na fázu: vypredané; ukončené s/bez
-  `productVisibility` × s/bez `variantVisibility`). Zvolené pred „hodnotou rovnou súčasnej", lebo
+  SAMOSTATNÉ importy (najviac 5 v prvej fáze: vypredané; ukončené s/bez
+  `productVisibility` × s/bez `variantVisibility`; v druhej fáze najviac 2:
+  skryté veľkosti s/bez `productVisibility`). Zvolené pred „hodnotou rovnou súčasnej", lebo
   tá by do Shoptetu zapisovala hodinu starú viditeľnosť z DB a mohla prepísať
   medzičasom zmenenú. Všetky riadky jedného produktu sú v jednej skupine →
   `stateSyncedAt` sa označí po skupinách hneď po jej potvrdenom úspechu.
@@ -457,7 +469,7 @@ paths:
 - **Vyprázdnenie poľa dostupnosti ide IBA samostatným importom
   `code;availabilityInStock` s voľbou „aplikovať prázdne hodnoty"
   (`applyEmptyValues`, rozhodnutie majiteľa 5. 12. 2026).** Shoptet prázdnu
-  bunku pri bežnom importe ignoruje; s `applyEmptyValues` 1 vymaže KAŽDÉ pole,
+  bunku pri importe s `applyEmptyValues` 0 ignoruje; s `applyEmptyValues` 1 vymaže KAŽDÉ pole,
   ktorého bunka je v súbore prázdna (overené naživo 5. 12. 2026 na skúšobnom
   produkte: s CSV iba `code;availabilityInStock` sa zmenil iba tento stĺpec).
   Preto: `buildClearInStockCsv` pustí IBA hlavičku `code;availabilityInStock`
@@ -469,10 +481,14 @@ paths:
   `ensureSafeSettings` voľbu vo formulári nastaví presne podľa neho a PRED
   odoslaním ju overí read-back (fail-closed). Pri `true` bez voľby vo
   formulári import nespustí; pri `false` bez voľby pokračuje (predvolená
-  hodnota Shoptetu je vypnutá). Voľbu hľadá podľa mena poľa `applyEmptyValues`
-  alebo popisku „… prázdnych hodnôt" — naživo cez Playwright NEOVERENÉ.
-  Fixtúra (`startShoptetFixture`) má tú istú voľbu a `imports()` vracia CSV
-  aj jej stav pri každom odoslanom importe. `missing_since` filter (issue 465), dedup podľa
+  hodnota Shoptetu je vypnutá) a zaloguje to. Zaškrtávacie pole hľadá podľa
+  mena poľa `applyEmptyValues` alebo popisku „… prázdnych hodnôt"; iné pole
+  s menom `applyEmptyValues` (skrytý input, select, zvolený prepínač) nastaviť
+  nevie, ale jeho odosielanú hodnotu prečíta — pri `false` musí byť
+  vypnutá (`""`/`0`/`false`/`off`/`no`), inak import nespustí. Naživo cez
+  Playwright NEOVERENÉ. Fixtúra (`startShoptetFixture`, voľba
+  `applyEmptyValuesField`: zaškrtávacie pole, žiadne, skrytý input 1/0) a
+  `imports()` vracia CSV aj stav voľby pri každom odoslanom importe. `missing_since` filter (issue 465), dedup podľa
   `code` aj `expectedRows` Log-overenie (po skupinách) ostávajú.
 - **`internalNote` sa pri zápise odkazu nikdy neprepisuje celý** —
   `setSupplierLinkInNote` (`catalog/supplier-link.ts`) nahradí v poslednej

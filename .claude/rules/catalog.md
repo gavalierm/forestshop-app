@@ -100,11 +100,11 @@ paths:
   skrytá veľkosť = „Predaj skončil" a stavový zápis z Párovania ju tak aj
   zapisuje (`variantVisibility` 0, jediná viditeľná 1). Od rozhodnutia
   majiteľa 5. 12. 2026 sa surová hodnota ukladá do `variant.variant_visibility`
-  (`text not null default `) spolu s poradím dátového riadku v exporte
+  (`text not null default ''`) spolu s poradím dátového riadku v exporte
   `variant.export_row` (1 = prvý; `mapRow(row, exportRow)`, migrácia 0070) —
   stavový zápis „Už sa nebude predávať" podľa nich vyberá veľkosť, ktorá
   ostane viditeľná (`.claude/rules/shoptet-writeback.md`). Varianty z
-  importov pred migráciou majú ``/`null`, kým ich ďalší import neprepíše.
+  importov pred migráciou majú prázdny reťazec (`''`) a `null`, kým ich ďalší import neprepíše.
 - **Brána prijatia (`validation.ts`) je to, čo drží #277, #281 a #286 mimo.** Kontroluje
   v poradí: neprázdnosť a minimálnu veľkosť, prítomnosť povinných STĹPCOV (vrátane
   `guid` od review task-5-fix-1 — identita produktu, odmietne sa rovnako ako

@@ -28,6 +28,9 @@ export const restockEvents = pgTable(
   "restock_event",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    // Okamih POTVRDENÉHO zápisu do Shoptetu (`restock/run.ts`) — podľa neho
+    // katalógový import rozozná export stiahnutý pred zápisom
+    // (`restock/manual-off.ts`'s `findStockDrops`).
     at: timestamp("at", { withTimezone: true }).notNull(),
     variantCode: text("variant_code").notNull(),
     pairCode: text("pair_code"),
