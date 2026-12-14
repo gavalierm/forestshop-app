@@ -455,7 +455,7 @@ paths:
   poradí riadkov exportu (`variant.export_row`), keď žiadna, prvá zo všetkých
   (bez poradia, t. j. import pred stĺpcom, idú na koniec, medzi sebou podľa
   kódu). Stredná veľkosť z rozsahu sa už nepoužíva. Oba stĺpce ukladá
-  katalógový import (migrácia 0070);
+  katalógový import (migrácia 0069);
   `productVisibility=detailOnly` LEN keď je produkt dnes `visible`/`detailOnly`
   (skrytý/blokovaný ostáva, stĺpec sa preň neposiela). Produkt bez variantov
   (prázdny `pairCode`) `variantVisibility` nedostane. **Poistka pred prvým

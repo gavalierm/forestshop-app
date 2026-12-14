@@ -323,10 +323,9 @@ paths:
   Vypíše jednu ľudskú vetu aj JSON riadok (`{"removed": N}`) — bezpečné spustiť
   kedykoľvek (nemaže nič mladšie než 14 dní — skrátené z 30 v issue 184 —
   ani posledný prijatý súbor, pozri `pruneRawSnapshots` v `raw-store.ts`).
-  Import (`catalog-ingest`) toto NEPOTREBUJE —
-  beží aj cez tlačidlo na webe (`POST /api/catalog/ingest`, priamo v bežiacom
-  procese appky), takže `scripts/catalog-ingest.ts` zostáva len pohodlný LOKÁLNY/CI
-  vstupný bod, nie produkčná nutnosť.
+  Import katalógu má od issue 611 rovnaký vzor (`dist/cli/catalog-ingest.js`,
+  bežne ho ale spúšťa plánovač alebo tlačidlo na webe) — CLI je potrebné len na
+  jednorazové `--accept-shrink`, postup je v `.claude/rules/catalog.md`.
 
 - **`deploy` job (self-hosted runner) môže raz za čas zlyhať na `failed to
   extract layer ... link ... no such file or directory` počas `docker

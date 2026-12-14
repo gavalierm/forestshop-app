@@ -413,9 +413,18 @@ paths:
   karta. Štítky vo webe: `TYPE_LABELS` (Card aj ResolvedList) + `LINK_LABELS`
   („Otvoriť Vypredané → Skladom", odkaz `/?tab=restock`) + `upozorneniaApi.ts`
   Zod enum — pri ĎALŠOM type všetky štyri miesta naraz (tsc vynúti len `Record`).
-- **SIEDMA pgEnum hodnota `velkost_vypnuta` (migrácia 0068, `ADD VALUE` bez
-  použitia v DDL — `database.md` issue 476 precedens; v tej istej migrácii
-  len `ADD COLUMN variant.manual_off_at`).** Karta „Veľkosť <kód> vypnutá,
+- **Problém s importom zo Shoptetu svieti aj v červenom pruhu nad KAŽDOU obrazovkou
+  (issue 611, majiteľ: karta v Upozorneniach nestačí).** `ImportProblemsBanner` číta
+  `GET /api/import-problems` každú minútu: otvorené karty typu `import_shoptet` (aj
+  odložené) + posledný úspešný `orders-import` starší než hodina. Nepridávaj mu tlačidlo
+  na zavretie. Nový problém načítania = karta typu `import_shoptet` cez
+  `upsertUpozornenie`, pruh ju ukáže sám. V e2e ho zapína `scripts/e2e-import-problem.ts`;
+  zámerne nemá `role="alert"`, aby nekolidoval s `getByRole("alert")` v iných specoch.
+- **ÔSMA pgEnum hodnota `velkost_vypnuta` (migrácia 0069, za `import_shoptet`
+  z 0068; `ADD VALUE` bez použitia v DDL — `database.md` issue 476 precedens;
+  v tej istej migrácii len `CREATE TABLE restock_manual_off_baseline` a
+  `ADD COLUMN` na `variant`: `manual_off_at`, `variant_visibility`,
+  `export_row`).** Karta „Veľkosť <kód> vypnutá,
   hoci ju dodávateľ má — posúď" (rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí) vzniká VNÚTRI transakcie
   katalógového importu (`restock/manual-off.ts`, volané z `catalog/ingest.ts`),
   rovnaký vzor ako `vratenie` v importe objednávok. ZNOVA-OHLÁSITEĽNÁ (#268

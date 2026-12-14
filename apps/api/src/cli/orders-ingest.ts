@@ -18,7 +18,8 @@ import { createDb } from "../db/client.js";
 import { loadEnv } from "../env.js";
 import { computeOrdersIngestWindows } from "../modules/orders/backfill.js";
 import { createHttpOrderIdsFetcher, createHttpOrdersExportFetcher } from "../modules/orders/fetcher.js";
-import { ingestOrders, type OrdersIngestResult } from "../modules/orders/ingest.js";
+import { importOrders } from "../modules/orders/import-with-alert.js";
+import type { OrdersIngestResult } from "../modules/orders/ingest.js";
 
 function popis(result: OrdersIngestResult): string {
   switch (result.status) {
@@ -54,7 +55,7 @@ try {
   const { exportDateFrom, idsDateFrom, dateUntil } = await computeOrdersIngestWindows(db, now, {
     hasXmlUrl: ordersXmlUrl !== undefined,
   });
-  result = await ingestOrders(db, {
+  result = await importOrders(db, {
     fetchExport: createHttpOrdersExportFetcher({ url: env.SHOPTET_ORDERS_URL, dateFrom: exportDateFrom, dateUntil }),
     now,
     rawDir: env.ORDERS_RAW_DIR,

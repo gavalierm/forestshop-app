@@ -84,6 +84,11 @@ export interface CatalogIngestOptions {
   readonly now: Date;
   readonly rawDir: string;
   readonly limits?: SnapshotLimits;
+  // issue 611: človekom potvrdený počet riadkov zmenšeného katalógu. Nahradí LEN
+  // základ pomerovej brány (namiesto posledného prijatého importu); stĺpce,
+  // poškodené riadky, použiteľnosť aj absolútne minimum platia ďalej. Nikdy
+  // nezapínať z plánovača ani z HTTP.
+  readonly confirmedRowCount?: number;
 }
 
 export type CatalogIngestResult =
@@ -311,7 +316,7 @@ export async function ingestCatalog(
                 // nakoniec zapíše do `variant`.
                 usableRecordCount: records.length,
                 unusableReasonCounts,
-                previousAccepted: previous ?? null,
+                previousAccepted: options.confirmedRowCount === undefined ? (previous ?? null) : { rowCount: options.confirmedRowCount },
               },
               options.limits ?? DEFAULT_SNAPSHOT_LIMITS,
             );
@@ -426,6 +431,7 @@ export async function ingestCatalog(
           issueCount: issues.length,
           rowCount,
           byteSize,
+          confirmedRowCount: options.confirmedRowCount ?? null,
           manualOff,
         },
         "katalóg naimportovaný",

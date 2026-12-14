@@ -963,3 +963,10 @@ paths:
     riadok"** = `ordered || state !== "objednane"` (zrkadlo `isLineResolved`).
     KAŽDÝ ďalší „je floor riadok hotový" výpočet nech importuje odtiaľto, nie
     novú definíciu (riziko rozídenia chip↔panel↔odznak, issue 263).
+- **Žiadna nevybavená objednávka nesmie z „Na objednanie" zmiznúť potichu (issue 611,
+  rozhodnutie majiteľa).** Každá cesta, ktorou import položku alebo objednávku vynechá,
+  MUSÍ skončiť v karte `objednavky-vynechane-polozky` (`skipped-upozornenia.ts`: neznámy
+  kód, nečitateľná položka, objednávka bez produktu). Odmietnutý/spadnutý import hlási
+  karta cez `importOrders` (`import-with-alert.ts`) — nikdy nevolaj `ingestOrders` priamo.
+  Nový filter v parseri = nový riadok v karte. Stavy mimo nastaviteľného zoznamu
+  otvorených stavov sú skryté zámerne.

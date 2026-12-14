@@ -4,6 +4,7 @@ import { applyThemeColors } from "./applyThemeColors.js";
 import { buildAutomationStatus, STATIC_AUTOMATION_STATUS } from "./automationStatus.js";
 import { ChangePasswordForm } from "./components/ChangePasswordForm.js";
 import { Footer } from "./components/Footer.js";
+import { ImportProblemsBanner } from "./components/ImportProblemsBanner.js";
 import { LoginForm } from "./components/LoginForm.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { Topbar } from "./components/Topbar.js";
@@ -504,6 +505,7 @@ export function App(): JSX.Element {
                       badgeStatus={automationStatus}
                     />
                     <div className="main">
+                      <ImportProblemsBanner />
                       <Topbar
                         title={isVisibleTabId(activeTabId) ? (tab?.label ?? null) : null}
                         greeting={`Prihlásený: ${me.displayName} (${me.role})`}

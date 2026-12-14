@@ -1,5 +1,5 @@
 {
-  "id": "6e08f264-e8d0-4b78-b35b-81825071010e",
+  "id": "912212ae-9ad5-4a08-b53d-4334baf31a25",
   "prevId": "e5bb792b-e986-4946-9015-2bc7ef478d44",
   "version": "7",
   "dialect": "postgresql",
@@ -679,12 +679,6 @@
         },
         "missing_since": {
           "name": "missing_since",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "manual_off_at": {
-          "name": "manual_off_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -4116,7 +4110,7 @@
         "vratena_zasielka",
         "objednavka_visi",
         "shoptet_blokovanie",
-        "velkost_vypnuta"
+        "import_shoptet"
       ]
     },
     "public.dpd_operation_status": {

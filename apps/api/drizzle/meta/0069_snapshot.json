@@ -1,6 +1,6 @@
 {
-  "id": "c682b12e-380f-4819-b982-75e20c53440e",
-  "prevId": "6e08f264-e8d0-4b78-b35b-81825071010e",
+  "id": "f9b07417-0ebe-46aa-9070-f1c3d8240f1a",
+  "prevId": "912212ae-9ad5-4a08-b53d-4334baf31a25",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -651,6 +651,19 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "variant_visibility": {
+          "name": "variant_visibility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "export_row": {
+          "name": "export_row",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         },
         "state": {
           "name": "state",
@@ -4141,6 +4154,7 @@
         "vratena_zasielka",
         "objednavka_visi",
         "shoptet_blokovanie",
+        "import_shoptet",
         "velkost_vypnuta"
       ]
     },

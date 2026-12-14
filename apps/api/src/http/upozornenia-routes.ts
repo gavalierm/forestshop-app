@@ -3,6 +3,7 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import type { Database } from "../db/client.js";
 import { record } from "../modules/audit/service.js";
+import { listImportProblems } from "../modules/upozornenia/import-problems.js";
 import { countActionableUpozornenia, listResolvedUpozornenia, listUpozornenia, type UpozornenieTypeValue } from "../modules/upozornenia/queries.js";
 import {
   cancelPostpone,
@@ -64,6 +65,9 @@ export function registerUpozorneniaRoutes(app: Hono<AppBindings>, db: Database):
     const count = await countActionableUpozornenia(db, new Date());
     return c.json({ count });
   });
+
+  // issue 611: červený pruh na každej obrazovke, preto každá prihlásená rola.
+  app.get("/api/import-problems", requireUser(db), async (c) => c.json({ problems: await listImportProblems(db, new Date()) }));
 
   // issue 283: záložka "Vybavené" — história vybavených kariet, rovnaká
   // čítacia úroveň oprávnenia ako hlavný zoznam vyššie. Literal-path
