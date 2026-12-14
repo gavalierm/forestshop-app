@@ -76,12 +76,12 @@ it("odmietnutý import založí jednu kartu s dôvodom, opakované odmietnutie j
   expect(rows[0]?.details).toContain("Export má 12 riadkov");
 });
 
-it("acceptShrink prijme potvrdené zmenšenie, zmiznuté varianty označí ako chýbajúce a kartu zatvorí", async () => {
+it("confirmedRowCount prijme potvrdené zmenšenie, zmiznuté varianty označí ako chýbajúce a kartu zatvorí", async () => {
   const { db, run, cards } = await boot();
   await run(FIXTURE, 0);
   await run(firstRecords(12), 1);
 
-  const result = await run(firstRecords(12), 2, { acceptShrink: true });
+  const result = await run(firstRecords(12), 2, { confirmedRowCount: 12 });
   expect(result).toMatchObject({ status: "accepted", variantCount: 12 });
 
   const all = await db.select({ code: variants.code }).from(variants);
@@ -93,14 +93,16 @@ it("acceptShrink prijme potvrdené zmenšenie, zmiznuté varianty označí ako c
   expect((await run(firstRecords(11), 3)).status).toBe("accepted");
 });
 
-it("acceptShrink neobíde absolútne minimum riadkov ani povinné stĺpce", async () => {
+it("confirmedRowCount neobíde potvrdený počet, absolútne minimum ani povinné stĺpce", async () => {
   const { run } = await boot();
   await run(FIXTURE, 0);
 
-  expect((await run(firstRecords(5), 1, { acceptShrink: true })).status).toBe("rejected");
+  // Medzi kontrolou a spustením sa export ešte raz prudko zmenšil (12 < 80 % z 25).
+  expect((await run(firstRecords(12), 1, { confirmedRowCount: 25 })).status).toBe("rejected");
+  expect((await run(firstRecords(5), 1, { confirmedRowCount: 5 })).status).toBe("rejected");
 
   const withoutSupplier = Buffer.from(FIXTURE.toString("latin1").replace("supplier", "suppliex"), "latin1");
-  expect((await run(withoutSupplier, 2, { acceptShrink: true })).status).toBe("rejected");
+  expect((await run(withoutSupplier, 2, { confirmedRowCount: 12 })).status).toBe("rejected");
 });
 
 it("duplicitný import (rovnaký obsah ako prijatý) otvorenú kartu zatvorí", async () => {

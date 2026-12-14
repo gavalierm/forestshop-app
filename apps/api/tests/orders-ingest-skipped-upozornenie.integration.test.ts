@@ -126,3 +126,41 @@ it("odmietnutý aj spadnutý import objednávok založí kartu, dobrý import ju
   await run([["20262805", "40237/XL", "Vybavuje sa"]]);
   expect((await cards(ORDERS_REJECTED_DEDUP_KEY))[0]?.resolvedAt).not.toBeNull();
 });
+
+it("objednávka bez stavu a položka bez čísla objednávky sú v karte tiež", async () => {
+  const { run, cards } = await boot();
+  await run([
+    ["20262810", "NEZNAMY", ""],
+    ["", "18566/L", "Vybavuje sa"],
+  ]);
+  const [card] = await cards();
+  expect(card?.details).toContain("Objednávka 20262810: kód NEZNAMY");
+  expect(card?.details).toContain("Objednávka (bez čísla): položka sa nedala prečítať");
+});
+
+it("nová chýbajúca objednávka vráti odloženú kartu, opakovanie tej istej ju nechá odloženú", async () => {
+  const { db, run, cards } = await boot();
+  const first = ["20262753", "18566/L", "Vybavuje sa"] as const;
+  await run([first]);
+  const postponedUntil = new Date("2026-12-28T00:00:00Z");
+  await db.update(upozornenie).set({ postponedUntil, seenAt: NOW }).where(eq(upozornenie.dedupKey, SKIPPED_ITEMS_DEDUP_KEY));
+
+  await run([first]);
+  expect((await cards())[0]?.postponedUntil).toEqual(postponedUntil);
+
+  await run([first, ["20262694", "18635", "Vybavuje sa"]]);
+  const [card, ...rest] = await cards();
+  expect(rest).toHaveLength(0);
+  expect(card?.postponedUntil).toBeNull();
+  expect(card?.seenAt).toBeNull();
+});
+
+it("chýbajúca objednávka, ktorá vypadla z exportu, v karte zostane, kým ju človek nevybaví", async () => {
+  const { db, run, cards } = await boot();
+  await insertTestVariant(db, "40237/XL");
+  await run([["20262803", "SHIPPING1", "Vybavuje sa"]]);
+  await run([["20262999", "40237/XL", "Vybavuje sa"]]);
+  const [card] = await cards();
+  expect(card?.resolvedAt).toBeNull();
+  expect(card?.details).toContain("Objednávka 20262803: bez produktu");
+});
