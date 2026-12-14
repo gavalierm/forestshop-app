@@ -12,8 +12,8 @@ const E2E_HESLO = "e2e-test-heslo"; // účet existuje len v testovacej databáz
 // PRVÝ v súbore — overuje PÔVODNÉ seedované dáta skôr, než ich testy nižšie
 // (zmena stavu, pridanie stavu do nastavenia, odškrtnutie "objednané")
 // zmutujú. `scripts/e2e-setup.ts`: DODAVATEL-TEST-1 má 1 riadok v stave
-// "caka_sa" (vybavený — posunutý za predvolený "objednane"), "(bez
-// dodávateľa)" má 1 riadok v predvolenom "objednane" (nevybavený).
+// "caka_sa", "(bez dodávateľa)" má 1 riadok v predvolenom "objednane";
+// ani jeden nie je odškrtnutý, teda oba sú nevybavené (issue 614).
 const E2E_FILTRE_EMAIL = "e2e-filtre@forestshop.sk";
 
 test("manažér filtruje podľa dodávateľa, vidí súhrn ostáva vybaviť a skryje vybavené riadky, ktoré ostanú skryté aj po obnovení stránky, konzola je čistá", async ({
@@ -54,7 +54,7 @@ test("manažér filtruje podľa dodávateľa, vidí súhrn ostáva vybaviť a sk
   // a tiež sa regexuje. FLOOR-IMMUNE (a preto exact) ostáva: per-dodávateľské
   // čipy DODAVATEL-TEST-1 (1) a DODAVATEL-TEST-2 (2) (floor riadky nikdy
   // nepatria reálnemu dodávateľovi), súhrn zúžený na DODAVATEL-TEST-1
-  // ("0 z 2 · Čaká sa 2" — jeho skupina nemá floor riadky), a rozpis
+  // ("2 z 2 · Čaká sa 2" — jeho skupina nemá floor riadky), a rozpis
   // "Čaká sa"/"Nedostupné" (`OrdersToolbar.tsx:36` baseSummary = LEN order riadky,
   // floor sa doň nemieša), ktorý v regexoch nižšie ostáva exact.
   await expect(page.getByTestId("supplier-chip-all")).toHaveText(/^Všetci \(\d+\)$/);

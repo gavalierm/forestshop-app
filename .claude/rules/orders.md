@@ -913,8 +913,8 @@ paths:
   (4) `app.css` — `.ord-state-btn-<hodnota>.active` farba (nový distinct odtieň,
   všetkých 5 sémantických rodín obsadených → `--fs-accent` fialová); (5) testy.
   Route `POST /api/orders/lines/:id/state`, stavové labely v hlavičke skupiny,
-  rozbalené riadky v Riešiť aj `isLineResolved` (`state !== "objednane"`) berú nový
-  stav AUTOMATICKY. Klient výslovne NEŽIADAL vlastnú sekciu (na rozdiel od Riešiť)
+  rozbalené riadky v Riešiť berú nový stav AUTOMATICKY (`isLineResolved` od stavu
+  nezávisí, issue 614). Klient výslovne NEŽIADAL vlastnú sekciu (na rozdiel od Riešiť)
   — len tlačidlo + stav; `ordered`-boolean toky (hromadné označenie, Skryť
   vybavené, súčty, supplier e-mail) sa NEMENIA.
 

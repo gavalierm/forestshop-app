@@ -196,6 +196,7 @@ it("prepínač 'skryť vybavené' zobrazí správny text podľa stavu a klik zav
 
   const toggle = screen.getByTestId("orders-hide-resolved-toggle");
   expect(toggle.textContent).toBe("👁 Skryť vybavené");
+  expect(toggle.title).toBe("Skryť riadky, ktoré sú už odškrtnuté");
   fireEvent.click(toggle);
   expect(onToggleHideResolved).toHaveBeenCalledTimes(1);
 

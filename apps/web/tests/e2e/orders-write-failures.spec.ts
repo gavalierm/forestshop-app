@@ -85,7 +85,7 @@ test("kumulatívne hlásenie o neuložených zmenách drží VIAC zlyhaní naraz
   const banner = page.getByTestId("order-write-failures");
 
   // `scripts/e2e-setup.ts`: riadok Alfa (obj. 9001) štartuje v stave
-  // "caka_sa" (vybavený), nie vo východiskovom "objednane".
+  // "caka_sa", nie vo východiskovom "objednane".
   await expect(tlacidloCakaSaAlfa).toHaveAttribute("aria-checked", "true");
 
   // 1. zlyhanie: zmena stavu na riadku Alfa (DODAVATEL-TEST-1, obj. 9001).

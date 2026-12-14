@@ -278,7 +278,11 @@ test("STAV je celý čitateľný a POZNÁMKY pole je dosť široké na všetkýc
   // `<td>`), nie závislý od POČTU vykreslených riadkov, ale ticket to
   // explicitne žiada overiť oboma stavmi prepínača.
   await page.setViewportSize({ width: 1280, height: 900 });
+  await odskrtniDodavatela(page, "DODAVATEL-TEST-1");
+  await page.reload();
+  await page.waitForSelector(".orders-table");
   await page.getByTestId("orders-hide-resolved-toggle").click();
+  await expect(page.getByTestId("supplier-DODAVATEL-TEST-1")).not.toBeVisible();
   const nezarovnaneDeliceSkryte = await page.evaluate(() => {
     const rozdiely: number[] = [];
     for (const riadok of document.querySelectorAll<HTMLElement>("tr[data-testid^='order-line-']")) {

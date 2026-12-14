@@ -107,7 +107,7 @@ export function OrdersToolbar({
           title={
             hideResolved
               ? "Zobraziť aj riadky, ktoré sú už vybavené"
-              : "Skryť riadky, ktoré sú už vybavené (objednané / čaká sa / skladom / nedostupné)"
+              : "Skryť riadky, ktoré sú už odškrtnuté"
           }
           onClick={onToggleHideResolved}
         >
