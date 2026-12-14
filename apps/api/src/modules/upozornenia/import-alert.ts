@@ -20,29 +20,32 @@ export interface ImportAlert {
  * nesie pevnú vetu. Výsledok aj výnimka sa vracajú volajúcemu nezmenené.
  */
 export async function runImportWithAlert<T extends ImportOutcome>(db: Database, alert: ImportAlert, run: () => Promise<T>): Promise<T> {
+  // Zlyhaný zápis karty nikdy nezmení výsledok importu (dáta už môžu byť uložené).
+  const guarded = async (write: () => Promise<unknown>): Promise<void> => {
+    try {
+      await write();
+    } catch (alertError) {
+      log.error({ alertError: String(alertError), dedupKey: alert.dedupKey }, "kartu o stave importu sa nepodarilo zapísať");
+    }
+  };
   const raise = (reason: string) =>
-    upsertUpozornenie(db, {
+    guarded(() => upsertUpozornenie(db, {
       type: "import_shoptet",
       source: "appka",
       title: alert.title,
       details: `${alert.impact}\n${reason}`,
       dedupKey: alert.dedupKey,
       now: alert.now,
-    });
+    }));
 
   let result: T;
   try {
     result = await run();
   } catch (error) {
-    try {
-      await raise("Posledný pokus o stiahnutie alebo uloženie zlyhal, appka to skúsi znova sama.");
-    } catch (alertError) {
-      // Pôvodná chyba importu je dôležitejšia než zlyhaný zápis karty.
-      log.error({ alertError: String(alertError), dedupKey: alert.dedupKey }, "kartu o zlyhanom importe sa nepodarilo zapísať");
-    }
+    await raise("Posledný pokus o stiahnutie alebo uloženie zlyhal, appka to skúsi znova sama.");
     throw error;
   }
   if (result.status === "rejected") await raise(result.reason);
-  else await autoResolveByDedupKey(db, alert.dedupKey, alert.now);
+  else await guarded(() => autoResolveByDedupKey(db, alert.dedupKey, alert.now));
   return result;
 }

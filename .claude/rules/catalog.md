@@ -86,7 +86,8 @@ paths:
   (1) porovnaj posledný surový export (`raw_path` v `catalog_snapshot`) s `variant` —
   miznúce riadky majú byť `discontinued`, celé produkty preč, žiadny v otvorenej
   objednávke; (2) `docker exec forestshop-app-1 node apps/api/dist/cli/catalog-ingest.js
-  --accept-shrink`. Prepínač vynechá LEN porovnanie s posledným prijatým; nikdy ho
+  --accept-shrink=<overený počet riadkov>`. Prepínač nahradí LEN základ porovnania (80 %
+  z potvrdeného počtu namiesto posledného prijatého); nikdy ho
   nezapájaj do plánovača ani HTTP. Import volaj cez `importCatalog`
   (`import-with-alert.ts`), nie priamo `ingestCatalog` — inak chýba karta v Upozorneniach.
 - **Úplne PRVÝ import sa nemá voči čomu overiť — je to dôvera pri prvom použití

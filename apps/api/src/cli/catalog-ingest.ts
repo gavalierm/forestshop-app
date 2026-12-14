@@ -1,11 +1,11 @@
 // Ručný import katalógu z príkazového riadka:
-//   node apps/api/dist/cli/catalog-ingest.js [--accept-shrink]   (produkčný kontajner)
+//   node apps/api/dist/cli/catalog-ingest.js [--accept-shrink=<počet riadkov>]   (produkčný kontajner)
 //   DATABASE_URL=… SHOPTET_EXPORT_URL=… pnpm catalog:ingest      (lokálne)
 // Prihlasovací údaj je v `hash` parametri SHOPTET_EXPORT_URL — nikdy sa nevypisuje
 // ani neukladá (sourceLabel prechádza cez redactUrl).
 //
-// `--accept-shrink` (issue 611): jednorazovo prijme zoznam menší než 80 %
-// posledného prijatého. Použi ho AŽ keď je overené, že produkty zo Shoptetu
+// `--accept-shrink=<počet riadkov>` (issue 611): jednorazovo porovná export s
+// TÝMTO overeným počtom namiesto posledného prijatého importu. Použi ho AŽ keď je overené, že produkty zo Shoptetu
 // naozaj zmizli — postup je v `.claude/rules/catalog.md`.
 //
 // Exit kód MUSÍ rozlíšiť prijatý import od odmietnutého — operátor sa spolieha
@@ -35,7 +35,12 @@ function popis(result: CatalogIngestResult): string {
 }
 
 // Strict režim: preklep v prepínači skončí chybou, nie tichým bežným importom.
-const { values: args } = parseArgs({ options: { "accept-shrink": { type: "boolean", default: false } } });
+const { values: args } = parseArgs({ options: { "accept-shrink": { type: "string" } } });
+
+const shrinkArg = args["accept-shrink"];
+if (shrinkArg !== undefined && !/^[1-9]\d*$/.test(shrinkArg)) {
+  throw new Error("--accept-shrink potrebuje overený počet riadkov exportu, napr. --accept-shrink=11876");
+}
 
 const env = loadEnv();
 if (env.SHOPTET_EXPORT_URL === undefined) {
@@ -49,7 +54,7 @@ try {
     fetchExport: createHttpExportFetcher({ url: env.SHOPTET_EXPORT_URL }),
     now: new Date(),
     rawDir: env.CATALOG_RAW_DIR,
-    acceptShrink: args["accept-shrink"],
+    ...(shrinkArg === undefined ? {} : { confirmedRowCount: Number(shrinkArg) }),
   });
 } finally {
   await pool.end();
