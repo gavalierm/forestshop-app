@@ -598,6 +598,31 @@ tr:last-child td {
   display: flex;
   flex-direction: column;
 }
+/* issue 611: veľký červený pruh nad každou obrazovkou. Lepí sa SPOLU s lištou
+   (spoločný obal), takže pri rolovaní ostáva vidieť pruh aj používateľské menu;
+   dlhý zoznam má vlastné rolovanie, aby na telefóne nezakryl celú stránku. */
+.main-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+.import-problems {
+  max-height: 30vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-space-3);
+  background: var(--fs-danger);
+  color: var(--fs-surface);
+  padding: var(--fs-space-4) var(--fs-space-6);
+}
+.import-problems strong {
+  font-size: var(--fs-text-lg);
+}
+.import-problems p {
+  margin: var(--fs-space-1) 0 0;
+  white-space: pre-line;
+}
 .topbar {
   position: sticky;
   top: 0;
