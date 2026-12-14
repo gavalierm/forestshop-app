@@ -62,6 +62,14 @@ it("catalogImportJob s nakonfigurovaným runIngest naň deleguje a vráti jeho v
   expect(receivedNow).toBe(NOW);
 });
 
+// Issue 611: odmietnutý export sa týždeň hlásil v Plánovači ako „Úspešná", hoci
+// katalóg stál. Odmietnutie je zlyhaný beh s dôvodom (scheduler.ts ho zapíše ako failure).
+it("catalogImportJob pri odmietnutom exporte VYHODÍ s dôvodom odmietnutia", async () => {
+  const rejected: CatalogIngestResult = { status: "rejected", snapshotId: "s1", reason: "Export má 11876 riadkov." };
+  const job = catalogImportJob(() => Promise.resolve(rejected));
+  await expect(job.run({} as never, NOW)).rejects.toThrow("Export má 11876 riadkov.");
+});
+
 // Issue 184: katalógový import bol `daily` 01:00 UTC, majiteľ chce hodinovú
 // kadenciu (rovnaká požiadavka, aká #115 už uplatnilo na `ordersImportJob`).
 it("catalogImportJob je teraz hodinový (issue 184), posunutý mimo kolízie s ostatnými hodinovými jobmi (:45/:50/:55)", () => {
