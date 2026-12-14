@@ -80,6 +80,15 @@ paths:
   dala ratchetnúť smerom k nule cez opakované, mierne klesajúce prijaté exporty
   (napr. 1 → 0, lebo floor(1 × 0,8) = 0) — presne to bol incident #286, dosiahnutý
   cez bránu postavenú na to, aby mu zabránila. Nikdy sem nepridávaj „fail-open" vetvu.
+- **Skutočné zmenšenie katalógu (> 20 %) potvrdzuje človek, jednorazovo (issue 611).**
+  8. – 14. 12. 2026 zmizlo zo Shoptetu ~3 400 ukončených variantov, brána každý export
+  odmietla a katalóg stál týždeň; nové kódy potom chýbali v „Na objednanie". Postup:
+  (1) porovnaj posledný surový export (`raw_path` v `catalog_snapshot`) s `variant` —
+  miznúce riadky majú byť `discontinued`, celé produkty preč, žiadny v otvorenej
+  objednávke; (2) `docker exec forestshop-app-1 node apps/api/dist/cli/catalog-ingest.js
+  --accept-shrink`. Prepínač vynechá LEN porovnanie s posledným prijatým; nikdy ho
+  nezapájaj do plánovača ani HTTP. Import volaj cez `importCatalog`
+  (`import-with-alert.ts`), nie priamo `ingestCatalog` — inak chýba karta v Upozorneniach.
 - **Úplne PRVÝ import sa nemá voči čomu overiť — je to dôvera pri prvom použití
   (trust-on-first-use), nie chyba brány.** Bez predchádzajúceho prijatého snapshotu
   platí len absolútna podlaha (`absoluteMinRows`); skrátený alebo len čiastočný
@@ -181,9 +190,8 @@ paths:
   `node_modules` (final-wave-b, položka 2), takže `tsx scripts/catalog-prune-raw.ts`
   tam nemá ako bežať — bez skompilovanej verzie v obraze retencia v produkcii
   nemala žiadny spôsob spustenia a `catalog-raw` zväzok rástol donekonečna.
-  `catalog:ingest` túto duplicitu NEPOTREBUJE — import beží aj cez tlačidlo na
-  webe (`POST /api/catalog/ingest`, priamo v bežiacom procese appky), takže
-  `scripts/catalog-ingest.ts` zostáva len pohodlný LOKÁLNY/CI vstupný bod.
+  `catalog:ingest` má od issue 611 rovnaký vzor (`src/cli/catalog-ingest.ts`),
+  lebo jednorazové `--accept-shrink` musí ísť spustiť priamo v kontajneri.
 - **`SHOPTET_EXPORT_URL` je tajomstvo** (prihlasovací `hash` je v query parametri). Do
   databázy ani do logov nesmie ísť celá — vždy cez `redactUrl`. V repe nikdy nie je.
   Pôvodne na dev2 nebolo nastavené (issue #8) — appka bez neho beží ďalej (premenná je

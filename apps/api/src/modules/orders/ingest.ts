@@ -6,6 +6,7 @@ import { log } from "../../logger.js";
 import { storeRawSnapshot } from "../catalog/raw-store.js";
 import { redactSourceLabel, type OrderIdsFetcher } from "./fetcher.js";
 import { applyReturnUpozornenia } from "./return-upozornenia.js";
+import { applySkippedItemsUpozornenie } from "./skipped-upozornenia.js";
 import { applyStuckUpozornenia } from "./stuck-upozornenia.js";
 import {
   chunk,
@@ -240,7 +241,7 @@ export async function ingestOrders(db: Database, options: OrdersIngestOptions): 
       // mimo `set`, preskočenie neznámeho variantu) je zdieľaný s doimportom —
       // plné odôvodnenie každého poľa je pri `upsertOrdersAndLines`
       // (`ingest-materialize.ts`).
-      const { orderIdByExternalId, insertedLineCount, skippedItemCount } = await upsertOrdersAndLines(tx, {
+      const { orderIdByExternalId, insertedLineCount, skippedItemCount, skippedItems } = await upsertOrdersAndLines(tx, {
         orderInfo,
         orderExtraByCode,
         orderIdsByCode,
@@ -347,6 +348,7 @@ export async function ingestOrders(db: Database, options: OrdersIngestOptions): 
         adminBaseUrl,
         now: options.now,
       });
+      await applySkippedItemsUpozornenie({ tx, skippedItems, parsed, now: options.now });
 
       log.info(
         {

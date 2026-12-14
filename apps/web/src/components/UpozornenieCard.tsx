@@ -44,6 +44,8 @@ const TYPE_LABELS: Readonly<Record<UpozornenieRow["type"], string>> = {
   objednavka_visi: "Objednávka visí",
   // issue 598: Vypredané → Skladom nebežalo, Shoptet blokoval IP servera.
   shoptet_blokovanie: "Shoptet blokuje server",
+  // issue 611: odmietnutý zoznam produktov alebo vynechané položky objednávok.
+  import_shoptet: "Import zo Shoptetu",
 };
 
 // Code review (issue 269, druhé kolo, finding 10): štítok odkazu sa odvodzuje

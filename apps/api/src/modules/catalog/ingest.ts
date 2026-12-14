@@ -82,6 +82,10 @@ export interface CatalogIngestOptions {
   readonly now: Date;
   readonly rawDir: string;
   readonly limits?: SnapshotLimits;
+  // issue 611: človekom potvrdené zmenšenie katalógu. Vynechá LEN porovnanie s
+  // posledným prijatým importom; stĺpce, poškodené riadky, použiteľnosť aj
+  // absolútne minimum platia ďalej. Nikdy nezapínať z plánovača ani z HTTP.
+  readonly acceptShrink?: boolean;
 }
 
 export type CatalogIngestResult =
@@ -309,7 +313,7 @@ export async function ingestCatalog(
                 // nakoniec zapíše do `variant`.
                 usableRecordCount: records.length,
                 unusableReasonCounts,
-                previousAccepted: previous ?? null,
+                previousAccepted: options.acceptShrink === true ? null : (previous ?? null),
               },
               options.limits ?? DEFAULT_SNAPSHOT_LIMITS,
             );
@@ -477,6 +481,7 @@ export async function ingestCatalog(
           issueCount: issues.length,
           rowCount,
           byteSize,
+          acceptShrink: options.acceptShrink === true,
         },
         "katalóg naimportovaný",
       );
