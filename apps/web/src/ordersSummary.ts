@@ -1,16 +1,11 @@
 import { NEZNAMY_DODAVATEL, type FloorOrderRow, type OrderLine } from "./ordersApi.js";
 
-// issue 61 — priamy náprotivok starej appky's `isHandled` (`ORDERED[o.key] ||
-// WAITING[o.key] || INSTOCK[o.key] || UNAVAIL[o.key]`, `app.js:2332-2498`).
-// Nová appka nemá štyri nezávislé boolean mapy — má `order_line.ordered`
-// (issue 60, náprotivok ORDERED) a `order_line.state` (náprotivok WAITING/
-// INSTOCK/UNAVAIL, kde predvolené "objednane" = nič z toho troch). Riadok je
-// teda "vybavený" presne vtedy, keď je odškrtnutý ako objednané ALEBO jeho
-// stav postúpil za predvolený "objednane" (`.claude/rules/orders.md`).
+// issue 614 (Štěpán) — riadok je vybavený JEDINE odškrtnutím (✓, `ordered`).
+// Stav riadku (Nedostupné/Objednané/Skladom/…) ho NEvybaví: predtým stačil
+// hociktorý stav okrem „Nemáme", takže dodávateľ svietil ako hotový a „skryť
+// vybavené" skrylo položky, ktoré nikto neodškrtol.
 export function isLineResolved(line: Pick<OrderLine, "ordered" | "state">): boolean {
-  // issue 579: NULL = neoznačený východiskový stav (Štěpán) — nevybavené, presne
-  // ako „Nemáme" (objednane). Vybavený = odškrtnutý ALEBO stav postúpil ZA „Nemáme".
-  return line.ordered || (line.state !== null && line.state !== "objednane");
+  return line.ordered;
 }
 
 // issue 149 — jediné miesto rozhodujúce, či "skryť vybavené" riadok SKUTOČNE
@@ -27,12 +22,9 @@ export function isLineHiddenByFilter(
   return hideResolved && isLineResolved(line) && !dirtyEditorLineIds.has(line.lineId);
 }
 
-// issue 575: predajňový (floor) riadok je „vybavený" ROVNAKOU sémantikou ako
-// e-shopový (`isLineResolved`) — objednaný ALEBO stav postúpil za predvolený
-// „objednane" (issue 480 mal len `ordered`, teraz má floor riadok aj stav).
+// Predajňový (floor) riadok: rovnaká definícia ako `isLineResolved` (issue 614).
 export function isFloorRowResolved(row: Pick<FloorOrderRow, "ordered" | "state">): boolean {
-  // issue 579: NULL = neoznačený stav = nevybavené (rovnako ako `isLineResolved`).
-  return row.ordered || (row.state !== null && row.state !== "objednane");
+  return row.ordered;
 }
 
 // issue 480/575: floor riadok skrytý pri prepínači „skryť vybavené" práve keď je
