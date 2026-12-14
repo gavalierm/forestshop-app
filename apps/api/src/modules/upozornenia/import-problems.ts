@@ -35,7 +35,7 @@ export async function listImportProblems(db: Database, now: Date): Promise<reado
     timeZone: "Europe/Bratislava", day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit",
   }).format(lastSuccess.startedAt);
   return [
-    { title: "Objednávky zo Shoptetu sa nenačítavajú", details: `Posledné úspešné načítanie: ${since}. Novšie objednávky v appke chýbajú, pozrite ich v Shoptete.` },
+    { title: "Automatické načítavanie objednávok stojí", details: `Naposledy prebehlo: ${since}. Novšie objednávky môžu v appke chýbať, pozrite ich v Shoptete.` },
     ...cards,
   ];
 }
