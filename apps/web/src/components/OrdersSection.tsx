@@ -121,9 +121,8 @@ export function OrdersSection({
   useEffect(() => {
     if (!loaded) return;
     const allLines = suppliers.flatMap((group) => group.lines);
-    // issue 480/575: odznak počíta aj NEVYBAVENÉ predajňové riadky (konzistentne
-    // s e-shopovými — teraz cez `isFloorRowResolved`, ktoré zohľadní aj stav
-    // položky, nielen `ordered`).
+    // issue 480/575: odznak počíta aj NEVYBAVENÉ predajňové riadky (rovnaká
+    // definícia ako pri e-shopových).
     const allFloorRows = suppliers.flatMap((group) => group.floorRows ?? []);
     setOrdersRemainingCount(
       allLines.filter((l) => !isLineResolved(l)).length + allFloorRows.filter((r) => !isFloorRowResolved(r)).length,
@@ -180,8 +179,8 @@ export function OrdersSection({
       selectSupplier(targetGroup.supplier);
       return;
     }
-    // Krok 2: odkry riadok skrytý „skryť vybavené" — nedostupný riadok je
-    // `isLineResolved` (state !== "objednane"). RAW setter NEpersistuje
+    // Krok 2: odkry riadok skrytý „skryť vybavené" — vybavený (odškrtnutý)
+    // riadok. RAW setter NEpersistuje
     // preferenciu používateľa (perzistuje len `toggleHideResolved`).
     const targetHidden = hideResolved && targetGroup.lines.some((line) => line.variantCode === highlightCode && isLineResolved(line));
     if (targetHidden) {

@@ -268,17 +268,13 @@ paths:
   aj `.pill.objednane` (read-only odznak v predajni) používajú `--fs-danger`/
   `--fs-danger-bg` tokeny (`frontend-design.md`, žiadny nový raw hex, rovnaké
   ako `nedostupne`).
-- **Kanonická definícia "vybavený riadok" (issue 61, rozšírené issue 579) je
-  `apps/web/src/ordersSummary.ts`'s `isLineResolved` — `ordered || (state !==
-  null && state !== "objednane")`** (NULL aj „Nemáme" = NEvybavené).
-  Priamy náprotivok starej appky's `isHandled` (`ORDERED ||
-  WAITING || INSTOCK || UNAVAIL`) — nový `ordered` nahrádza jej `ORDERED`,
-  tri ne-predvolené `state` hodnoty nahrádzajú `WAITING`/`INSTOCK`/
-  `UNAVAIL`. Ktorákoľvek ĎALŠIA funkcia, čo potrebuje "je tento riadok
-  vybavený/hotový" (napr. budúci dashboard, ďalší filter), nech importuje
-  `isLineResolved`/`summarizeOrderLines` odtiaľ — nie novú vlastnú
-  definíciu, riziko rozídenia (napr. počítať len podľa `state`, čo by
-  ignorovalo `ordered=true` pri `state="objednane"`).
+- **Kanonická definícia "vybavený riadok" je JEDINE odškrtnutá fajka
+  (`order_line.ordered`), issue 614** — `apps/web/src/ordersSummary.ts`'s
+  `isLineResolved`. Stav riadku (Nedostupné/Objednané/Skladom/…) ho NEvybaví:
+  predtým stačil hociktorý stav okrem „Nemáme", dodávateľ svietil červeno
+  (hotový) a Štěpán neobjednal neodškrtnuté položky. Od nej závisí farba čipu
+  aj hlavičky, „ostáva vybaviť", odznak v menu, dlaždice, „skryť vybavené" aj
+  značka starej objednávky; nová funkcia ju importuje, nikdy nepíše vlastnú.
 - **Kanonické per-produktové zoskupenie naprieč riadkami DODÁVATEĽA (issue
   62) je `apps/web/src/ordersSummary.ts`'s `computeVariantTotals`/
   `formatVariantTotalChip`** — priamy náprotivok starej appky's
@@ -917,8 +913,8 @@ paths:
   (4) `app.css` — `.ord-state-btn-<hodnota>.active` farba (nový distinct odtieň,
   všetkých 5 sémantických rodín obsadených → `--fs-accent` fialová); (5) testy.
   Route `POST /api/orders/lines/:id/state`, stavové labely v hlavičke skupiny,
-  rozbalené riadky v Riešiť aj `isLineResolved` (`state !== "objednane"`) berú nový
-  stav AUTOMATICKY. Klient výslovne NEŽIADAL vlastnú sekciu (na rozdiel od Riešiť)
+  rozbalené riadky v Riešiť berú nový stav AUTOMATICKY (`isLineResolved` od stavu
+  nezávisí, issue 614). Klient výslovne NEŽIADAL vlastnú sekciu (na rozdiel od Riešiť)
   — len tlačidlo + stav; `ordered`-boolean toky (hromadné označenie, Skryť
   vybavené, súčty, supplier e-mail) sa NEMENIA.
 
@@ -960,7 +956,7 @@ paths:
     časti, aby odznak sedel s tým, čo sekcia „Riešiť" (order zoznam + „Predajňa"
     tabuľka) reálne zobrazuje. Floor časť beží aj bez otvorených stavov.
   - **`isFloorRowResolved` (`ordersSummary.ts`) je kanonické „vybavený floor
-    riadok"** = `ordered || state !== "objednane"` (zrkadlo `isLineResolved`).
+    riadok"** = `ordered` (zrkadlo `isLineResolved`, issue 614).
     KAŽDÝ ďalší „je floor riadok hotový" výpočet nech importuje odtiaľto, nie
     novú definíciu (riziko rozídenia chip↔panel↔odznak, issue 263).
 - **Žiadna nevybavená objednávka nesmie z „Na objednanie" zmiznúť potichu (issue 611,

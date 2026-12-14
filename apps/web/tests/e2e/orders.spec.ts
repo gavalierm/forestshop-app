@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { odskrtniDodavatela, zbierajChybyKonzoly } from "./helpers-orders.js";
 
 const E2E_HESLO = "e2e-test-heslo"; // účet existuje len v testovacej databáze
 
@@ -11,20 +12,14 @@ const E2E_HESLO = "e2e-test-heslo"; // účet existuje len v testovacej databáz
 // PRVÝ v súbore — overuje PÔVODNÉ seedované dáta skôr, než ich testy nižšie
 // (zmena stavu, pridanie stavu do nastavenia, odškrtnutie "objednané")
 // zmutujú. `scripts/e2e-setup.ts`: DODAVATEL-TEST-1 má 1 riadok v stave
-// "caka_sa" (vybavený — posunutý za predvolený "objednane"), "(bez
-// dodávateľa)" má 1 riadok v predvolenom "objednane" (nevybavený).
+// "caka_sa", "(bez dodávateľa)" má 1 riadok v predvolenom "objednane";
+// ani jeden nie je odškrtnutý, teda oba sú nevybavené (issue 614).
 const E2E_FILTRE_EMAIL = "e2e-filtre@forestshop.sk";
 
 test("manažér filtruje podľa dodávateľa, vidí súhrn ostáva vybaviť a skryje vybavené riadky, ktoré ostanú skryté aj po obnovení stránky, konzola je čistá", async ({
   page,
 }) => {
-  const chyby: string[] = [];
-  page.on("console", (m) => {
-    if (m.type() === "error" || m.type() === "warning") chyby.push(m.text());
-  });
-  page.on("pageerror", (e) => {
-    chyby.push(e.message);
-  });
+  const chyby = zbierajChybyKonzoly(page);
 
   await page.goto("/?tab=orders");
   await page.getByLabel("E-mail").fill(E2E_FILTRE_EMAIL);
@@ -59,7 +54,7 @@ test("manažér filtruje podľa dodávateľa, vidí súhrn ostáva vybaviť a sk
   // a tiež sa regexuje. FLOOR-IMMUNE (a preto exact) ostáva: per-dodávateľské
   // čipy DODAVATEL-TEST-1 (1) a DODAVATEL-TEST-2 (2) (floor riadky nikdy
   // nepatria reálnemu dodávateľovi), súhrn zúžený na DODAVATEL-TEST-1
-  // ("0 z 2 · Čaká sa 2" — jeho skupina nemá floor riadky), a rozpis
+  // ("2 z 2 · Čaká sa 2" — jeho skupina nemá floor riadky), a rozpis
   // "Čaká sa"/"Nedostupné" (`OrdersToolbar.tsx:36` baseSummary = LEN order riadky,
   // floor sa doň nemieša), ktorý v regexoch nižšie ostáva exact.
   await expect(page.getByTestId("supplier-chip-all")).toHaveText(/^Všetci \(\d+\)$/);
@@ -81,8 +76,7 @@ test("manažér filtruje podľa dodávateľa, vidí súhrn ostáva vybaviť a sk
   // Súčet kusov naprieč 9 riadkami: 4859/46 caka_sa=2, 40287(9002)
   // objednane=1, 60055/10(9004)=3, 60055/10(9005)=2, 60035/L=1, 60035/M=1,
   // 278=1, 40287(9008) nedostupne=1, 40287(9099) nedostupne=1 (issue 443) →
-  // total 13, z toho nevybavené (všetky okrem caka_sa aj nedostupne)
-  // 1+3+2+1+1+1 = 9, "Čaká sa" 2 (caka_sa kus), "Nedostupné" 2.
+  // total 13, z toho nevybavené všetky (nič nie je odškrtnuté, issue 614), "Čaká sa" 2 (caka_sa kus), "Nedostupné" 2.
   // issue 521: "N z M" je floor-mutovateľné (súbežný E2E-PREDAJNA floor riadok
   // pridá svoje kusy do total aj remaining) → regex; "Čaká sa 2 · Nedostupné 2"
   // (iba order riadky) ostáva exact.
@@ -94,7 +88,7 @@ test("manažér filtruje podľa dodávateľa, vidí súhrn ostáva vybaviť a sk
   await expect(page.getByTestId("supplier-(bez dodávateľa)")).not.toBeVisible();
   // issue 260: jediný riadok tejto skupiny (4859/46) má `quantity: 2` —
   // súhrn preto sčíta 2 kusy, nie 1 riadok.
-  await expect(summary).toHaveText("DODAVATEL-TEST-1: ostáva vybaviť 0 z 2 · Čaká sa 2");
+  await expect(summary).toHaveText("DODAVATEL-TEST-1: ostáva vybaviť 2 z 2 · Čaká sa 2");
 
   // issue 187: objednaná veľkosť musí byť na riadku VIDIEŤ — obsluha podľa
   // nej objednáva u dodávateľa. Fixtúrový variant "4859/46" má veľkosť "46"
@@ -107,7 +101,7 @@ test("manažér filtruje podľa dodávateľa, vidí súhrn ostáva vybaviť a sk
   await expect(page.getByTestId("supplier-DODAVATEL-TEST-1")).not.toBeVisible();
   // issue 176/443: dve 'nedostupne' objednávky "9008"+"9099" patria do "(bez
   // dodávateľa)" (variant "40287" nemá dodávateľa) — celkový počet order riadkov
-  // je 6, "Nedostupné 2", "ostáva vybaviť" 4 (nedostupné riadky sú už vybavené).
+  // je 6, "Nedostupné 2", "ostáva vybaviť" 6 (nič nie je odškrtnuté, issue 614).
   // issue 521: "(bez dodávateľa)" je práve tá skupina, do ktorej padajú súbežné
   // E2E-PREDAJNA floor riadky, takže "N z M" tu je floor-mutovateľné → regex;
   // "Nedostupné 2" (iba order riadky) ostáva exact.
@@ -118,13 +112,21 @@ test("manažér filtruje podľa dodávateľa, vidí súhrn ostáva vybaviť a sk
   await expect(page.getByTestId("supplier-DODAVATEL-TEST-1")).toBeVisible();
   await expect(page.getByTestId("supplier-(bez dodávateľa)")).toBeVisible();
 
-  // Skryť vybavené riadky — DODAVATEL-TEST-1 (celý vybavený, "caka_sa") zmizne,
-  // "(bez dodávateľa)" (má nevybavený riadok) ostáva viditeľný.
+  // issue 614: riadok v stave "caka_sa" BEZ fajky nie je vybavený — čip
+  // nesvieti ako hotový a „skryť vybavené" riadok neskryje.
+  await expect(page.getByTestId("supplier-chip-DODAVATEL-TEST-1")).not.toHaveClass(/done/);
   const toggle = page.getByTestId("orders-hide-resolved-toggle");
   await expect(toggle).toHaveText("👁 Skryť vybavené");
   await toggle.click();
-  await expect(page.getByTestId("supplier-DODAVATEL-TEST-1")).not.toBeVisible();
+  await expect(toggle).toHaveText("🙈 Vybavené skryté");
+  await expect(page.getByTestId("supplier-DODAVATEL-TEST-1")).toBeVisible();
+
+  // Odškrtnutá skupina sa skryje, "(bez dodávateľa)" ostáva viditeľná.
+  await odskrtniDodavatela(page, "DODAVATEL-TEST-1");
+  await page.reload();
   await expect(page.getByTestId("supplier-(bez dodávateľa)")).toBeVisible();
+  await expect(page.getByTestId("supplier-DODAVATEL-TEST-1")).not.toBeVisible();
+  await expect(page.getByTestId("supplier-chip-DODAVATEL-TEST-1")).toHaveClass(/done/);
 
   // Prepínač prežije obnovenie stránky (localStorage, issue 61's hlavná požiadavka).
   await page.reload();
@@ -211,13 +213,7 @@ const E2E_SUCET_EMAIL = "e2e-sucet@forestshop.sk";
 test("súčet kusov toho istého produktu naprieč objednávkami dodávateľa ukazuje total a tooltip sa prepočíta hneď po zmene stavu riadku, konzola je čistá", async ({
   page,
 }) => {
-  const chyby: string[] = [];
-  page.on("console", (m) => {
-    if (m.type() === "error" || m.type() === "warning") chyby.push(m.text());
-  });
-  page.on("pageerror", (e) => {
-    chyby.push(e.message);
-  });
+  const chyby = zbierajChybyKonzoly(page);
 
   await page.goto("/?tab=orders");
   await page.getByLabel("E-mail").fill(E2E_SUCET_EMAIL);
@@ -259,13 +255,7 @@ test("súčet kusov toho istého produktu naprieč objednávkami dodávateľa uk
 });
 
 test("manažér vidí otvorené objednávky zoskupené podľa dodávateľa, konzola je čistá", async ({ page }) => {
-  const chyby: string[] = [];
-  page.on("console", (m) => {
-    if (m.type() === "error" || m.type() === "warning") chyby.push(m.text());
-  });
-  page.on("pageerror", (e) => {
-    chyby.push(e.message);
-  });
+  const chyby = zbierajChybyKonzoly(page);
 
   await page.goto("/?tab=orders");
   await page.getByLabel("E-mail").fill("e2e@forestshop.sk");
@@ -334,9 +324,9 @@ test("manažér vidí otvorené objednávky zoskupené podľa dodávateľa, konz
   await expect(adminOdkazAlfa).toHaveAttribute("target", "_blank");
   await expect(adminOdkazAlfa).toHaveText("9001");
   await expect(riadokAlfa.getByRole("link", { name: "Otvoriť objednávku" })).toHaveCount(1);
-  // Objednávka 9001 je UŽ vybavená (stav "caka_sa") — upozornenie na staré
-  // objednávky sa NIKDY nezobrazí pre vybavený riadok, aj keby bol starý.
-  await expect(riadokAlfa.locator("[data-testid^='stale-badge-']")).toHaveCount(0);
+  // Objednávka 9001 je stará a NEodškrtnutá — upozornenie na starú objednávku
+  // svieti aj v stave "caka_sa" (issue 614).
+  await expect(riadokAlfa.locator("[data-testid^='stale-badge-']")).toHaveCount(1);
   // issue 276: "4859/46" NEMÁ riadok v `shop_product_url` (feed pre
   // porovnávače, `scripts/e2e-setup.ts` ho seeduje LEN pre "40287"/
   // "PREP-2") — kód sa preto zobrazí ako obyčajný, nekliknuteľný text
@@ -401,13 +391,7 @@ test("manažér vidí otvorené objednávky zoskupené podľa dodávateľa, konz
 test("manažér prepne stav riadku klikom na tlačidlo, zmena pretrvá po obnovení stránky, konzola je čistá", async ({
   page,
 }) => {
-  const chyby: string[] = [];
-  page.on("console", (m) => {
-    if (m.type() === "error" || m.type() === "warning") chyby.push(m.text());
-  });
-  page.on("pageerror", (e) => {
-    chyby.push(e.message);
-  });
+  const chyby = zbierajChybyKonzoly(page);
 
   await page.goto("/?tab=orders");
   await page.getByLabel("E-mail").fill("e2e@forestshop.sk");
@@ -454,13 +438,7 @@ test("manažér prepne stav riadku klikom na tlačidlo, zmena pretrvá po obnove
 test("manažér nastaví e-mail dodávateľa, zmena pretrvá po obnovení stránky; tlačidlá kopírovania/odoslania mailom sú skryté (issue 118), konzola je čistá", async ({
   page,
 }) => {
-  const chyby: string[] = [];
-  page.on("console", (m) => {
-    if (m.type() === "error" || m.type() === "warning") chyby.push(m.text());
-  });
-  page.on("pageerror", (e) => {
-    chyby.push(e.message);
-  });
+  const chyby = zbierajChybyKonzoly(page);
 
   await page.goto("/?tab=orders");
   await page.getByLabel("E-mail").fill("e2e@forestshop.sk");
@@ -512,13 +490,7 @@ const E2E_OTVORENE_STAVY_EMAIL = "e2e-otvorene-stavy@forestshop.sk";
 // pridaní jej stavu cez nastavenie priamo v UI sa objaví bez reloadu —
 // presne "zoznam reaguje na zmenu nastavenia".
 test("uzavretá objednávka sa v 'Na objednanie' neukáže, kým sa jej stav nepridá do nastavenia, konzola je čistá", async ({ page }) => {
-  const chyby: string[] = [];
-  page.on("console", (m) => {
-    if (m.type() === "error" || m.type() === "warning") chyby.push(m.text());
-  });
-  page.on("pageerror", (e) => {
-    chyby.push(e.message);
-  });
+  const chyby = zbierajChybyKonzoly(page);
 
   await page.goto("/?tab=orders");
   await page.getByLabel("E-mail").fill(E2E_OTVORENE_STAVY_EMAIL);
@@ -562,13 +534,7 @@ const E2E_OBJEDNANE_EMAIL = "e2e-objednane@forestshop.sk";
 // vyššie) môže medzičasom rozšíriť o druhý riadok; DODAVATEL-TEST-1 má vždy
 // presne jeden riadok bez ohľadu na poradie behu ostatných testov v súbore.
 test("manažér odškrtne riadok ako objednaný a hromadne označí/zruší celú skupinu, konzola je čistá", async ({ page }) => {
-  const chyby: string[] = [];
-  page.on("console", (m) => {
-    if (m.type() === "error" || m.type() === "warning") chyby.push(m.text());
-  });
-  page.on("pageerror", (e) => {
-    chyby.push(e.message);
-  });
+  const chyby = zbierajChybyKonzoly(page);
 
   await page.goto("/?tab=orders");
   await page.getByLabel("E-mail").fill(E2E_OBJEDNANE_EMAIL);
@@ -589,9 +555,13 @@ test("manažér odškrtne riadok ako objednaný a hromadne označí/zruší cel�
   // (`.claude/rules/testing.md`): `expect(...).toBeChecked()` nižšie SKUTOČNE
   // čaká (opakovane skúša), kým sa lokálny optimistický update po vyriešení
   // promisu prejaví.
+  // issue 614: dodávateľ sčervenie („hotový") až odškrtnutím.
+  const cip = page.getByTestId("supplier-chip-DODAVATEL-TEST-1");
+  await expect(cip).not.toHaveClass(/done/);
   await checkbox.click();
   await expect(checkbox).toBeChecked();
   await expect(riadok).toHaveClass(/ordered/);
+  await expect(cip).toHaveClass(/done/);
   await expect(page.getByRole("alert")).toHaveCount(0);
 
   await page.reload();
@@ -606,6 +576,7 @@ test("manažér odškrtne riadok ako objednaný a hromadne označí/zruší cel�
   await zrusitTlacidlo.click();
   await expect(riadokPoReloade.locator("input[type='checkbox']")).not.toBeChecked();
   await expect(riadokPoReloade).not.toHaveClass(/ordered/);
+  await expect(cip).not.toHaveClass(/done/);
 
   // Tlačidlo sa prepne späť na "označiť" a hromadné označenie funguje aj
   // opačným smerom.
@@ -632,13 +603,7 @@ const E2E_KOMENTAR_EMAIL = "e2e-komentar@forestshop.sk";
 test("manažér napíše a upraví poznámku k objednávke, zmena pretrvá po obnovení stránky, konzola je čistá", async ({
   page,
 }) => {
-  const chyby: string[] = [];
-  page.on("console", (m) => {
-    if (m.type() === "error" || m.type() === "warning") chyby.push(m.text());
-  });
-  page.on("pageerror", (e) => {
-    chyby.push(e.message);
-  });
+  const chyby = zbierajChybyKonzoly(page);
 
   await page.goto("/?tab=orders");
   await page.getByLabel("E-mail").fill(E2E_KOMENTAR_EMAIL);
@@ -702,13 +667,7 @@ const E2E_PRIRADENIE_EMAIL = "e2e-priradenie@forestshop.sk";
 test("manažér ručne priradí dodávateľa riadku bez dodávateľa s našepkávaním, priradenie platí aj pre ĎALŠIU veľkosť toho istého produktu, konzola je čistá", async ({
   page,
 }) => {
-  const chyby: string[] = [];
-  page.on("console", (m) => {
-    if (m.type() === "error" || m.type() === "warning") chyby.push(m.text());
-  });
-  page.on("pageerror", (e) => {
-    chyby.push(e.message);
-  });
+  const chyby = zbierajChybyKonzoly(page);
 
   await page.goto("/?tab=orders");
   await page.getByLabel("E-mail").fill(E2E_PRIRADENIE_EMAIL);

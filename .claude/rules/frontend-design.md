@@ -826,8 +826,8 @@ paths:
   porovná skutočnú `rgb(...)` farbu pozadia, nie len triedy).
 - **Dve fixtúrové skupiny dodávateľa v `scripts/e2e-setup.ts` už DNES
   pokrývajú oba krajné dátové stavy bez akejkoľvek mutácie** — DODAVATEL-
-  TEST-1 (`4859/46`, `state: "caka_sa"`) je odjakživa "vybavený"
-  (`isLineResolved` = true), DODAVATEL-TEST-2 (`60055/10` ×2, predvolený
+  TEST-1 (`4859/46`) je "vybavený" až po `odskrtniDodavatela`
+  (`helpers-orders.ts`, upraví len odpoveď servera, issue 614), DODAVATEL-TEST-2 (`60055/10` ×2, predvolený
   `"objednane"`) je odjakživa "nespracovaný". Nový e2e test na farbenie
   podľa stavu (issue 263) toto využil priamo — žiadny nový izolovaný účet,
   žiadne riziko kolízie so súbežne bežiacimi spec súbormi z mutácie

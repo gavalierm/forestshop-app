@@ -50,15 +50,17 @@ it("riadok odškrtnutý ako objednané je vybavený, aj keď je stav stále pred
   expect(isLineResolved(line("objednane", true))).toBe(true);
 });
 
-it("riadok posunutý za predvolený stav je vybavený, aj bez odškrtnutia", () => {
-  expect(isLineResolved(line("caka_sa", false))).toBe(true);
-  expect(isLineResolved(line("skladom", false))).toBe(true);
-  expect(isLineResolved(line("nedostupne", false))).toBe(true);
+// issue 614 (Štěpán): dodávateľ svietil ako hotový, hoci riadky nemali fajku.
+it("issue 614: samotný stav bez odškrtnutia riadok NEvybaví", () => {
+  for (const state of ["caka_sa", "skladom", "nedostupne", "riesit", "objednane_stav"] as const) {
+    expect(isLineResolved({ ordered: false, state })).toBe(false);
+    expect(isLineResolved({ ordered: true, state })).toBe(true);
+  }
 });
 
 // issue 579 (Štěpán): východiskový stav riadku je NULL (neoznačený) — nový
 // riadok sa rodí bez stavu, kým ho manažér neoznačí. NULL aj „Nemáme“
-// (objednane) = NEvybavené; ostatné stavy alebo odškrtnuté = vybavené.
+// (objednane) = NEvybavené; vybavené je len odškrtnuté (issue 614).
 it("issue 579: riadok bez označeného stavu (NULL) je NEvybavený", () => {
   expect(isLineResolved({ ordered: false, state: null })).toBe(false);
 });
@@ -81,17 +83,19 @@ it("isLineHiddenByFilter: hideResolved=false nikdy nič neskryje, bez ohľadu na
 });
 
 it("isLineHiddenByFilter: hideResolved=true skryje vybavený riadok BEZ otvorenej úpravy", () => {
-  expect(isLineHiddenByFilter({ ...line("caka_sa", false), lineId: "x" }, true, new Set())).toBe(true);
+  expect(isLineHiddenByFilter({ ...line("caka_sa", true), lineId: "x" }, true, new Set())).toBe(true);
 });
 
 it("isLineHiddenByFilter: hideResolved=true NEVYBAVENÝ riadok nikdy neskryje", () => {
   expect(isLineHiddenByFilter({ ...line("objednane", false), lineId: "x" }, true, new Set())).toBe(false);
+  // issue 614: neodškrtnutý sa neskryje ani v inom stave.
+  expect(isLineHiddenByFilter({ ...line("nedostupne", false), lineId: "x" }, true, new Set())).toBe(false);
 });
 
 it("isLineHiddenByFilter: vybavený riadok s otvorenou úpravou (dirtyEditorLineIds) ostáva viditeľný", () => {
-  expect(isLineHiddenByFilter({ ...line("caka_sa", false), lineId: "x" }, true, new Set(["x"]))).toBe(false);
+  expect(isLineHiddenByFilter({ ...line("caka_sa", true), lineId: "x" }, true, new Set(["x"]))).toBe(false);
   // Iný riadok v tom istom sete zostáva skrytý — výnimka je per-lineId, nie globálna.
-  expect(isLineHiddenByFilter({ ...line("caka_sa", false), lineId: "y" }, true, new Set(["x"]))).toBe(true);
+  expect(isLineHiddenByFilter({ ...line("caka_sa", true), lineId: "y" }, true, new Set(["x"]))).toBe(true);
 });
 
 it("summarizeOrderLines spočíta total/remaining a rozpis podľa stavov/odškrtnutia", () => {
@@ -103,7 +107,7 @@ it("summarizeOrderLines spočíta total/remaining a rozpis podľa stavov/odškrt
     line("objednane", true), // odškrtnutý, stav stále predvolený → ordered bucket, nie remaining
   ]);
 
-  expect(summary).toEqual({ total: 5, remaining: 1, ordered: 1, waiting: 1, stock: 1, unavailable: 1 });
+  expect(summary).toEqual({ total: 5, remaining: 4, ordered: 1, waiting: 1, stock: 1, unavailable: 1 });
 });
 
 it("rozpis NIE JE rozklad total na disjunktné časti — riadok môže byť v OBOCH bucketoch naraz", () => {
@@ -152,7 +156,7 @@ it("formatOrderSummaryText bez vybraného dodávateľa a bez rozpisu (žiadny bu
 it("formatOrderSummaryText s vybraným dodávateľom pridá jeho meno pred súhrn", () => {
   const summary = summarizeOrderLines([line("caka_sa", false)]);
   expect(formatOrderSummaryText(summary, "DODAVATEL-TEST-1")).toBe(
-    "DODAVATEL-TEST-1: ostáva vybaviť 0 z 1 · Čaká sa 1",
+    "DODAVATEL-TEST-1: ostáva vybaviť 1 z 1 · Čaká sa 1",
   );
 });
 
@@ -162,7 +166,7 @@ it("formatOrderSummaryText vynechá nulové bucketa, zachová poradie neprázdny
     line("skladom", false),
     line("nedostupne", true), // ordered aj nedostupné naraz
   ]);
-  expect(formatOrderSummaryText(summary, null)).toBe("Ostáva vybaviť 1 z 3 · Objednané 1 · Skladom 1 · Nedostupné 1");
+  expect(formatOrderSummaryText(summary, null)).toBe("Ostáva vybaviť 2 z 3 · Objednané 1 · Skladom 1 · Nedostupné 1");
 });
 
 // issue 62 — súčet kusov toho istého produktu (`variantCode`) naprieč
@@ -170,7 +174,7 @@ it("formatOrderSummaryText vynechá nulové bucketa, zachová poradie neprázdny
 it("computeVariantTotals zoskupí podľa variantCode a spočíta total aj remaining zvlášť", () => {
   const totals = computeVariantTotals([
     variantLine("4859/46", 3, "objednane", false), // nevybavený → počíta sa aj do remaining
-    variantLine("4859/46", 2, "skladom", false), // vybavený (posunutý stav) → NIE do remaining
+    variantLine("4859/46", 2, "skladom", true), // odškrtnutý → NIE do remaining
     variantLine("40287", 1, "objednane", false), // iný produkt, samostatná skupina
   ]);
   expect(totals.get("4859/46")).toEqual({ total: 5, remaining: 3, lineCount: 2 });
@@ -201,7 +205,7 @@ it("formatVariantTotalChip vráti null, keď produkt má v skupine LEN jeden ria
 it("formatVariantTotalChip ukáže total aj keď je produkt s ≥2 riadkami UŽ CELÝ vybavený (issue 546)", () => {
   const totals = computeVariantTotals([
     variantLine("4859/46", 3, "objednane", true), // odškrtnutý → vybavený
-    variantLine("4859/46", 2, "skladom", false), // posunutý stav → vybavený
+    variantLine("4859/46", 2, "skladom", true), // odškrtnutý → vybavený
   ]);
   const vt = totals.get("4859/46");
   if (vt === undefined) throw new Error("4859/46 musí byť v mape");
@@ -217,7 +221,7 @@ it("formatVariantTotalChip ukáže total aj keď je produkt s ≥2 riadkami UŽ 
 it("formatVariantTotalChip s ≥2 riadkami vráti text s CELKOVÝM súčtom a tooltip s celkovým aj zostávajúcim", () => {
   const totals = computeVariantTotals([
     variantLine("4859/46", 3, "objednane", false),
-    variantLine("4859/46", 2, "skladom", false),
+    variantLine("4859/46", 2, "skladom", true),
   ]);
   const vt = totals.get("4859/46");
   if (vt === undefined) throw new Error("4859/46 musí byť v mape");
@@ -292,10 +296,10 @@ it("isStaleOrderLine — presne 15 dní starý nevybavený riadok DOSTANE badge"
   expect(isStaleOrderLine({ state: "objednane", ordered: false, placedAt }, NOW)).toBe(true);
 });
 
-it("isStaleOrderLine — vybavený riadok (odškrtnutý alebo posunutý stav) NIKDY nedostane badge, aj keby bol veľmi starý", () => {
+it("isStaleOrderLine — odškrtnutý riadok NIKDY nedostane badge, aj keby bol veľmi starý", () => {
   const staryDatum = new Date(NOW.getTime() - 100 * 86_400_000).toISOString();
   expect(isStaleOrderLine({ state: "objednane", ordered: true, placedAt: staryDatum }, NOW)).toBe(false);
-  expect(isStaleOrderLine({ state: "caka_sa", ordered: false, placedAt: staryDatum }, NOW)).toBe(false);
+  expect(isStaleOrderLine({ state: "caka_sa", ordered: true, placedAt: staryDatum }, NOW)).toBe(false);
 });
 
 it("isStaleOrderLine — čerstvý nevybavený riadok nedostane badge", () => {
@@ -320,8 +324,8 @@ it("countAffectedOrders — nevybavené riadky RÔZNYCH objednávok sa počítaj
   expect(countAffectedOrders(lines)).toBe(2);
 });
 
-it("countAffectedOrders — vybavený riadok (odškrtnutý alebo posunutý stav) sa nepočíta", () => {
-  const lines = [overviewLine("O1", "objednane", true), overviewLine("O2", "skladom", false)];
+it("countAffectedOrders — odškrtnutý riadok sa nepočíta", () => {
+  const lines = [overviewLine("O1", "objednane", true), overviewLine("O2", "skladom", true)];
   expect(countAffectedOrders(lines)).toBe(0);
 });
 
@@ -433,8 +437,8 @@ it("sortSuppliersForChips — nemení vstupné pole (vráti novú kópiu)", () =
   expect(zoradené).not.toBe(vstup);
 });
 
-// issue 575: predajňový (floor) riadok „vybavený" = objednaný ALEBO stav
-// postúpil za predvolený „objednane" (zrkadlí `isLineResolved`).
+// issue 614: predajňový (floor) riadok „vybavený" = odškrtnutý (zrkadlí
+// `isLineResolved`).
 it("isFloorRowResolved — neobjednaný v predvolenom stave nie je vybavený", () => {
   expect(isFloorRowResolved({ ordered: false, state: "objednane" })).toBe(false);
 });
@@ -443,10 +447,10 @@ it("isFloorRowResolved — objednaný je vybavený aj v predvolenom stave", () =
   expect(isFloorRowResolved({ ordered: true, state: "objednane" })).toBe(true);
 });
 
-it("isFloorRowResolved — postúpený stav je vybavený aj bez objednania (issue 575)", () => {
-  expect(isFloorRowResolved({ ordered: false, state: "skladom" })).toBe(true);
-  expect(isFloorRowResolved({ ordered: false, state: "riesit" })).toBe(true);
-  expect(isFloorRowResolved({ ordered: false, state: "nedostupne" })).toBe(true);
+it("issue 614: isFloorRowResolved — samotný stav bez odškrtnutia riadok NEvybaví", () => {
+  expect(isFloorRowResolved({ ordered: false, state: "skladom" })).toBe(false);
+  expect(isFloorRowResolved({ ordered: false, state: "riesit" })).toBe(false);
+  expect(isFloorRowResolved({ ordered: false, state: "nedostupne" })).toBe(false);
 });
 
 // issue 579: floor riadok bez stavu (NULL) je nevybavený, presne ako order line.
@@ -459,8 +463,8 @@ it("isFloorRowResolved — issue 579: floor riadok bez stavu (NULL) odškrtnutý
 });
 
 it("isFloorRowHidden — skryje vybavený floor riadok len pri „skryť vybavené\"", () => {
-  // Postúpený stav sa skryje pri hideResolved (predtým sa skrýval len `ordered`).
-  expect(isFloorRowHidden({ ordered: false, state: "skladom" }, true)).toBe(true);
+  // Neodškrtnutý riadok sa neskryje v žiadnom stave (issue 614).
+  expect(isFloorRowHidden({ ordered: false, state: "skladom" }, true)).toBe(false);
   expect(isFloorRowHidden({ ordered: false, state: "skladom" }, false)).toBe(false);
   // „Nemáme“ (objednane) sa neskryje nikdy.
   expect(isFloorRowHidden({ ordered: false, state: "objednane" }, true)).toBe(false);

@@ -155,8 +155,8 @@ nezmenené — mení sa len obsah obrazovky (`Component` v `nav.ts`), nie jej mi
     (`groupRiesitLinesByOrder` číta len `.lines`), takže floor riesit riadky
     (nemajú `orderId`) sa vykresľujú SAMOSTATNE ako „Predajňa" tabuľka
     (`riesit-floor`, `FloorOrderRow` s plnými ovládačmi).
-  - **Sémantika „vybavené":** `isFloorRowResolved(row) = row.ordered || row.state
-    !== "objednane"` (zrkadlí `isLineResolved`); `isFloorRowHidden`, odznak „Na
+  - **Sémantika „vybavené":** `isFloorRowResolved(row) = row.ordered` (len fajka, issue
+    614; zrkadlí `isLineResolved`); `isFloorRowHidden`, odznak „Na
     objednanie", čipy `OrdersToolbar` aj `SupplierActionsPanel` `done` používajú
     TÚTO funkciu (issue 263 chip↔panel invariant). ALE `allOrdered` (smer/label
     hromadného tlačidla „označiť skupinu") ostáva len o `ordered` (checkbox), NIE
