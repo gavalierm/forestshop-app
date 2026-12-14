@@ -33,6 +33,10 @@ export const upozornenieType = pgEnum("upozornenie_type", [
   // (`scheduler/restock-block-retry.ts`). ZNOVA-OHLÁSITEĽNÁ kategória (#268
   // rodina) — úspešný beh restocku kartu automaticky zatvorí.
   "shoptet_blokovanie",
+  // issue 611: odmietnutý zoznam produktov (`catalog/import-with-alert.ts`) a
+  // vynechané položky objednávok (`orders/skipped-upozornenia.ts`). ZNOVA-
+  // OHLÁSITEĽNÁ kategória, najbližší dobrý import kartu zatvorí.
+  "import_shoptet",
 ]);
 export const upozornenieSource = pgEnum("upozornenie_source", ["vlastne", "appka"]);
 

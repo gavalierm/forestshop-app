@@ -10,11 +10,12 @@ import { log } from "./logger.js";
 import { createHttpIcsFetcher } from "./modules/calendar/fetcher.js";
 import { createNextEventService } from "./modules/calendar/service.js";
 import { createHttpExportFetcher } from "./modules/catalog/fetcher.js";
-import { ingestCatalog } from "./modules/catalog/ingest.js";
+import { importCatalog } from "./modules/catalog/import-with-alert.js";
 import { createSmtpMailTransport } from "./modules/mail/transport.js";
 import { computeOrdersIngestWindows } from "./modules/orders/backfill.js";
 import { createHttpOrderIdsFetcher, createHttpOrdersExportFetcher } from "./modules/orders/fetcher.js";
-import { ingestOrders, type RunOrdersIngest } from "./modules/orders/ingest.js";
+import { importOrders } from "./modules/orders/import-with-alert.js";
+import type { RunOrdersIngest } from "./modules/orders/ingest.js";
 import { createHttpTrackingClient } from "./modules/posta-uncollected/tracking-client.js";
 import { runPostaUncollected } from "./modules/posta-uncollected/run.js";
 import { createOpenAiClassifyClient } from "./modules/order-reminder/classify-client.js";
@@ -79,7 +80,7 @@ const runIngest =
   exportUrl === undefined
     ? undefined
     : (now: Date) =>
-        ingestCatalog(db, {
+        importCatalog(db, {
           fetchExport: createHttpExportFetcher({ url: exportUrl }),
           now,
           rawDir: env.CATALOG_RAW_DIR,
@@ -113,7 +114,7 @@ const runOrdersIngest: RunOrdersIngest | undefined =
         const { exportDateFrom, idsDateFrom, dateUntil } = await computeOrdersIngestWindows(db, now, {
           hasXmlUrl: ordersXmlUrl !== undefined,
         });
-        return ingestOrders(db, {
+        return importOrders(db, {
           fetchExport: createHttpOrdersExportFetcher({ url: ordersUrl, dateFrom: exportDateFrom, dateUntil }),
           now,
           rawDir: env.ORDERS_RAW_DIR,

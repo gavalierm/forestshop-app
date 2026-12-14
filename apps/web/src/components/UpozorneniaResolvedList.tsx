@@ -21,6 +21,8 @@ const TYPE_LABELS: Readonly<Record<ResolvedUpozornenieRow["type"], string>> = {
   objednavka_visi: "Objednávka visí",
   // issue 598: Vypredané → Skladom nebežalo, Shoptet blokoval IP servera.
   shoptet_blokovanie: "Shoptet blokuje server",
+  // issue 611: odmietnutý zoznam produktov alebo vynechané položky objednávok.
+  import_shoptet: "Import zo Shoptetu",
 };
 
 export function UpozorneniaResolvedList({

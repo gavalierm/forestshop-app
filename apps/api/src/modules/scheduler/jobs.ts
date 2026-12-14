@@ -67,6 +67,8 @@ export function catalogImportJob(runIngest: RunIngest | undefined): ScheduledJob
     async run(_db, now) {
       if (runIngest === undefined) throw new Error(EXPORT_URL_NOT_CONFIGURED);
       const result = await runIngest(now);
+      // issue 611: odmietnutý export nesmie v Plánovači vyzerať ako úspech.
+      if (result.status === "rejected") throw new Error(result.reason);
       return { detail: result };
     },
   };
@@ -136,6 +138,8 @@ export function ordersImportJob(runOrdersIngest: RunOrdersIngest | undefined): S
     async run(_db, now) {
       if (runOrdersIngest === undefined) throw new Error(ORDERS_EXPORT_URL_NOT_CONFIGURED);
       const result = await runOrdersIngest(now);
+      // issue 611: rovnako ako katalóg, odmietnutý export je zlyhaný beh.
+      if (result.status === "rejected") throw new Error(result.reason);
       return { detail: result };
     },
   };

@@ -2,12 +2,14 @@ import { inArray, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { orderLines, orders, variants } from "../../db/schema.js";
 import { log } from "../../logger.js";
+import type { SkippedOrderItem } from "./skipped-upozornenia.js";
 import {
   decodeCp1250,
   EMPTY_ORDER_LEVEL_EXTRA,
   extractOrderLevelExtra,
   mapOrderRow,
   mergeOrderLevelExtra,
+  normalizeStatusName,
   parseDelimited,
   REQUIRED_ORDER_COLUMNS,
   type OrderLevelExtra,
@@ -77,6 +79,8 @@ export interface ParsedOrdersExport {
   readonly parseErrorMessage: string | null;
   readonly orderExtraByCode: ReadonlyMap<string, OrderLevelExtra>;
   readonly orderInfo: ReadonlyMap<string, OrderInfo>;
+  // Stav KAŽDEJ objednávky z exportu, aj tej bez použiteľnej položky (issue 611).
+  readonly statusByCode: ReadonlyMap<string, string>;
   // Map vnorená v Map (nie zreťazený string kľúč) — dôvod v komentári pri plnení nižšie.
   readonly lineTotals: ReadonlyMap<string, ReadonlyMap<string, OrderLineTotal>>;
   readonly allLines: readonly OrderLineTotal[];
@@ -96,6 +100,7 @@ export function parseOrdersExport(body: Buffer): ParsedOrdersExport {
   // `mapOrderRow` ten istý riadok prijme alebo zahodí (pozri `parser.ts`'s
   // `extractOrderLevelExtra`/`mergeOrderLevelExtra`).
   const orderExtraByCode = new Map<string, OrderLevelExtra>();
+  const statusByCode = new Map<string, string>();
 
   try {
     let isHeaderRow = true;
@@ -119,6 +124,9 @@ export function parseOrdersExport(body: Buffer): ParsedOrdersExport {
       if (externalOrderIdOfRow !== "") {
         const previous = orderExtraByCode.get(externalOrderIdOfRow) ?? EMPTY_ORDER_LEVEL_EXTRA;
         orderExtraByCode.set(externalOrderIdOfRow, mergeOrderLevelExtra(previous, extractOrderLevelExtra(row)));
+      }
+      if (externalOrderIdOfRow !== "" && !statusByCode.has(externalOrderIdOfRow)) {
+        statusByCode.set(externalOrderIdOfRow, normalizeStatusName(row["statusName"] ?? ""));
       }
       const mapped = mapOrderRow(row);
       if (mapped.record !== null) {
@@ -177,7 +185,7 @@ export function parseOrdersExport(body: Buffer): ParsedOrdersExport {
     }
   }
   const allLines = [...lineTotals.values()].flatMap((byVariant) => [...byVariant.values()]);
-  return { columns, malformedRowCount, issues, pseudoItemCount, parseErrorMessage, orderExtraByCode, orderInfo, lineTotals, allLines };
+  return { columns, malformedRowCount, issues, pseudoItemCount, parseErrorMessage, orderExtraByCode, orderInfo, statusByCode, lineTotals, allLines };
 }
 
 /**
@@ -213,6 +221,7 @@ export interface UpsertOrdersResult {
   readonly orderIdByExternalId: ReadonlyMap<string, string>;
   readonly insertedLineCount: number;
   readonly skippedItemCount: number;
+  readonly skippedItems: readonly SkippedOrderItem[];
 }
 
 /**
@@ -352,11 +361,11 @@ export async function upsertOrdersAndLines(
     for (const row of rows) knownVariantCodes.add(row.code);
   }
 
-  let skippedItemCount = 0;
+  const skippedItems: SkippedOrderItem[] = [];
   const usableLines: OrderLineTotal[] = [];
   for (const line of allLines) {
     if (!knownVariantCodes.has(line.variantCode)) {
-      skippedItemCount += 1;
+      skippedItems.push({ externalOrderId: line.externalOrderId, variantCode: line.variantCode });
       log.warn(
         { externalOrderId: line.externalOrderId, variantCode: line.variantCode },
         "položka objednávky odkazuje na neznámy variant — riadok sa preskočil",
@@ -390,5 +399,5 @@ export async function upsertOrdersAndLines(
     insertedLineCount += batch.length;
   }
 
-  return { orderIdByExternalId, insertedLineCount, skippedItemCount };
+  return { orderIdByExternalId, insertedLineCount, skippedItemCount: skippedItems.length, skippedItems };
 }
