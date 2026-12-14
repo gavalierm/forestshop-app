@@ -193,6 +193,11 @@ it("ordersImportJob s nakonfigurovaným runOrdersIngest naň deleguje a vráti j
   expect(receivedNow).toBe(NOW);
 });
 
+it("ordersImportJob pri odmietnutom exporte VYHODÍ s dôvodom odmietnutia (issue 611)", async () => {
+  const job = ordersImportJob(() => Promise.resolve({ status: "rejected", reason: "Export je prázdny.", rawPath: null }));
+  await expect(job.run({} as never, NOW)).rejects.toThrow("Export je prázdny.");
+});
+
 it("pruneRawOrdersJob deleguje na existujúci pruneRawOrders — starý surový súbor objednávok sa naozaj zmaže", async () => {
   dir = await mkdtemp(join(tmpdir(), "forestshop-scheduler-orders-"));
   const staryPath = join(dir, "stary.csv.gz");
