@@ -2,7 +2,14 @@ import { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { pairingDecisions, variants } from "../../db/schema.js";
 import { log } from "../../logger.js";
-import { availabilityWrite, isSaleEndedVariant, pickVisibleSaleEndedVariant } from "../shop-availability/states.js";
+import {
+  availabilityTextCleanup,
+  availabilityWrite,
+  isSaleEndedVariant,
+  pickVisibleSaleEndedVariant,
+  type AvailabilityField,
+  type ShopWriteState,
+} from "../shop-availability/states.js";
 import type { StateCsvRow } from "./csv.js";
 
 /** Terminálne rozhodnutia Párovania, ktoré majú stavový zápis. */
@@ -20,16 +27,24 @@ export interface SelectedStateWriteback {
   /** Riadky pre buildStatesCsv — každý nesie len stĺpce, ktoré pre svoj
    * produkt mení (`groupStateRowsByColumns` ich rozdelí na importy). */
   readonly rows: readonly StateCsvRow[];
-  /** Tretia fáza „Už sa nebude predávať": varianty, ktorým treba vyprázdniť
-   * `availabilityInStock` (`buildClearInStockCsv`, applyEmptyValues 1) —
-   * LEN tie, ktorých uložený text z posledného importu nie je prázdny. */
-  readonly clearInStockRows: readonly ClearInStockRow[];
+  /** Vyprázdňovacie fázy (`buildClearAvailabilityCsv`, applyEmptyValues 1)
+   * po hlavných fázach, podľa `availabilityTextCleanup` nad uloženými textami
+   * z posledného importu (rozhodnutie majiteľa 5. a 7. 12. 2026):
+   * `availabilityInStock` ukončeného riadku s akýmkoľvek textom a vypredaného
+   * riadku s presne „Skladom" / „Momentálne vypredané";
+   * `availabilityOutOfStock` vypredaného riadku s presne týmito textami. */
+  readonly clearRows: readonly ClearAvailabilityRow[];
+  /** Kódy vypredaných riadkov s iným ručným textom dostupnosti — appka ho
+   * nemení, iba ohlási (log + výsledok behu). */
+  readonly customTextCodes: readonly string[];
 }
 
-export interface ClearInStockRow {
+export interface ClearAvailabilityRow {
   /** Produkt riadku — nejde do CSV, slúži na označenie `stateSyncedAt` po úspechu. */
   readonly productKey: string;
   readonly code: string;
+  /** Pole dostupnosti, ktoré sa vyprázdni (jeden import na pole). */
+  readonly field: AvailabilityField;
 }
 
 // Viditeľnosti produktu, pri ktorých „Už sa nebude predávať" nastaví
@@ -52,26 +67,29 @@ interface DecisionVariant {
 }
 
 /**
- * „📦 Nie je skladom" → vypredané (`availabilityWrite("sold_out")`) pre KAŽDÚ
- * NEukončenú veľkosť produktu. Ukončená VEĽKOSŤ (`isSaleEndedVariant` —
+ * „📦 Nie je skladom" → vypredané (`availabilityWrite("sold_out")` — IBA
+ * zásoba 0, rozhodnutie majiteľa 7. 12. 2026) pre KAŽDÚ NEukončenú veľkosť
+ * produktu. Ukončená VEĽKOSŤ (`isSaleEndedVariant` —
  * skrytá veľkosť alebo uložený text „Predaj skončil") sa nedotkne, inak by sa
  * jej prepísal text „Predaj skončil". Rozhoduje veľkosť, nie `state`: vypredaná
  * veľkosť SKRYTÉHO/blokovaného produktu je `discontinued` len kvôli
  * viditeľnosti produktu a zásobu 0 dostať musí. `productVisibility` sa
  * NEPOSIELA (predtým `visible` zobrazilo aj produkt, ktorý majiteľ skryl).
  */
-function unavailableRows(productVariants: readonly DecisionVariant[]): StateCsvRow[] {
+function unavailableVariants(productVariants: readonly DecisionVariant[]): DecisionVariant[] {
+  return productVariants.filter((v) => !isSaleEndedVariant(v));
+}
+
+function unavailableRows(written: readonly DecisionVariant[]): StateCsvRow[] {
   const write = availabilityWrite("sold_out");
-  return productVariants
-    .filter((v) => !isSaleEndedVariant(v))
-    .map((v) => ({ productKey: v.productKey, code: v.code, pairCode: v.pairCode ?? "", ...write }));
+  return written.map((v) => ({ productKey: v.productKey, code: v.code, pairCode: v.pairCode ?? "", ...write }));
 }
 
 /**
  * „🚫 Už sa nebude predávať" → „Predaj skončil" pre VŠETKY varianty produktu
  * (rozhodnutie majiteľa 5. 12. 2026): zásoba 0, `availabilityOutOfStock`
  * „Predaj skončil", `availabilityInStock` sa v tomto riadku NEPOSIELA (prázdne
- * ho vyprázdni až tretia fáza, `clearInStockRows`). Viditeľnosť variantu 0
+ * ho vyprázdni až vyprázdňovacia fáza, `clearRows`). Viditeľnosť variantu 0
  * okrem PRESNE JEDNEJ veľkosti s 1 — všetky skryté = stránka vráti HTTP 404;
  * ktorá, vyberá `pickVisibleSaleEndedVariant` (viditeľná dnes, inak prvá v
  * poradí riadkov exportu). Produkt bez variantov (prázdny `pairCode`) stĺpec
@@ -152,7 +170,8 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
   const noopProductKeys: string[] = [];
   const awaitingImportProductKeys: string[] = [];
   const stateRows: StateCsvRow[] = [];
-  const clearInStockRows: ClearInStockRow[] = [];
+  const clearRows: ClearAvailabilityRow[] = [];
+  const customTextCodes: string[] = [];
   for (const [productKey, productVariants] of byProduct) {
     const first = productVariants[0];
     if (first === undefined) continue;
@@ -166,24 +185,31 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
       awaitingImportProductKeys.push(productKey);
       continue;
     }
-    const emitted = discontinued ? discontinuedRows(productVariants) : unavailableRows(productVariants);
-    if (emitted.length === 0) {
+    const written = discontinued ? productVariants : unavailableVariants(productVariants);
+    if (written.length === 0) {
       noopProductKeys.push(productKey);
       continue;
     }
     productKeys.push(productKey);
-    stateRows.push(...emitted);
-    // Prázdne pole netreba posielať — vyprázdňovací import len pre neprázdne.
-    if (discontinued) {
-      for (const v of productVariants) {
-        if (v.availabilityInStockText !== "") clearInStockRows.push({ productKey, code: v.code });
-      }
+    stateRows.push(...(discontinued ? discontinuedRows(written) : unavailableRows(written)));
+    // Vyprázdňuje sa LEN riadok, ktorý sa zapisuje, a LEN neprázdne pole.
+    const state: ShopWriteState = discontinued ? "sale_ended" : "sold_out";
+    for (const v of written) {
+      const cleanup = availabilityTextCleanup(state, v);
+      for (const field of cleanup.clear) clearRows.push({ productKey, code: v.code, field });
+      if (cleanup.custom.length > 0) customTextCodes.push(v.code);
     }
   }
   if (noopProductKeys.length > 0) {
     log.warn(
       { noopProductKeys },
       "shoptet stavový zápis: „Nie je skladom“ pre produkt, ktorého všetky živé veľkosti sú ukončené (skrytá veľkosť alebo text Predaj skončil) — nič sa nezapíše, označí sa ako synchronizované",
+    );
+  }
+  if (customTextCodes.length > 0) {
+    log.warn(
+      { customTextCodes },
+      "shoptet stavový zápis: „Nie je skladom“ pre veľkosť s iným ručným textom dostupnosti (nie Skladom / Momentálne vypredané) — text ostáva bez zmeny, posúď ho v Shoptete",
     );
   }
   if (awaitingImportProductKeys.length > 0) {
@@ -208,5 +234,5 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
     );
   }
 
-  return { productKeys, noopProductKeys, rows: stateRows, clearInStockRows };
+  return { productKeys, noopProductKeys, rows: stateRows, clearRows, customTextCodes };
 }

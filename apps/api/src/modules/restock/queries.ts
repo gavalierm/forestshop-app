@@ -105,8 +105,7 @@ export function supplierConfirmedAvailable(now: Date): SQL {
  * historické „Predaj výrobku skončil"), bez ohľadu na `state`. Zmiešaný starý
  * tvar (napr. `availabilityInStock` „Predaj skončil" a `availabilityOutOfStock`
  * „Momentálne vypredané" pri zásobe 0) sa odvodí ako `out_of_stock`, ale
- * zápis „predáva sa" by mu zásobou 999999 a textom Skladom vrátil predaj,
- * ktorý majiteľ ukončil. Texty sú `notNull` (schema-catalog.ts).
+ * zápis „predáva sa" by mu zásobou 999999 vrátil predaj, ktorý majiteľ ukončil. Texty sú `notNull` (schema-catalog.ts).
  */
 export const noSaleEndedText: SQL = and(
   ...[variants.availabilityText, variants.availabilityInStockText, variants.availabilityOutOfStockText].map(
@@ -155,9 +154,12 @@ export function restockEligible(now: Date): SQL {
  * Kandidát musí spĺňať VŠETKO naraz:
  *  - náš stav je `out_of_stock` (vypredané) ALEBO predobjednávka (issue 526:
  *    `sellable` + `availability_text` obsahuje „Predobjednávka") — už bežne
- *    predajný variant sa neprepína, z čoho plynie idempotencia: po prepnutí na
- *    „Skladom" ho ďalší katalógový import odvodí `sellable` bez predobjednávky,
- *    takže kandidátom prestane byť;
+ *    predajný variant sa neprepína, z čoho plynie idempotencia: vypredaný
+ *    variant po zápise zásoby 999999 ďalší katalógový import odvodí
+ *    `sellable`; predobjednávkovému restock po zápise vyprázdni pole s
+ *    predobjednávkovým textom (`run.ts`, tvar „predáva sa" od rozhodnutia
+ *    majiteľa 7. 12. 2026 sú prázdne polia), takže LIKE prestane sedieť. Kým
+ *    vyprázdnenie neprejde, ostáva kandidátom a ďalší beh ho zopakuje;
  *  - `restockEligible` (spoločné so značkou ručného vypnutia):
  *    - `product_visibility` je presne `visible` — `detailOnly`/`hidden`/…
  *      je vedomé „nepredávať" a nikdy sa neprebíja;
@@ -259,8 +261,9 @@ async function allRestockCandidates(db: Database, now: Date): Promise<readonly R
         // `state='sellable'` zaručuje, že jednotlivo vypnutý predobjednávkový
         // variant (už `discontinued`, `availability.ts` kontroluje vypnutie
         // PRED textom) sa nikdy nezapne; `product_visibility='visible'` filter
-        // (`restockEligible`) vylúči `detailOnly`. Idempotencia: po prepnutí je text
-        // „Skladom" → LIKE nesedí → variant už nie je kandidátom. Feed-guard
+        // (`restockEligible`) vylúči `detailOnly`. Idempotencia: vypredaný po
+        // zápise zásoby → `sellable`; predobjednávkovému restock vyprázdni pole s
+        // predobjednávkou → LIKE nesedí (viď vyššie). Feed-guard
         // (`soldOutRestockBranch`, issue 226) sa aplikuje IBA na vypredanú
         // vetvu — pre predobjednávku je feed „in stock" zhoda, nie rozpor (viď
         // `feedNotInStock` vyššie).

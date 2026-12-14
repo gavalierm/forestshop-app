@@ -40,7 +40,8 @@ export interface RunShoptetImportOptions {
   readonly csv: Buffer;
   readonly expectedRows: number;
   /** Voľba „aplikovať prázdne hodnoty" (prázdna bunka hodnotu VYMAŽE). Len
-   * vyprázdňovací import `buildClearInStockCsv`; inak vždy vypnutá. */
+   * vyprázdňovací import `buildClearAvailabilityCsv` (code + jedno pole
+   * dostupnosti); inak vždy vypnutá. */
   readonly applyEmptyValues?: boolean;
   readonly headless?: boolean;
   readonly executablePath?: string;

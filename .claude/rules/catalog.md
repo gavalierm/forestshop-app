@@ -45,7 +45,11 @@ paths:
   odvodilo `out_of_stock`. Platné dostupnosti v Shoptete sú LEN tri
   (Skladom / Momentálne vypredané / Predaj skončil); názvy, zásoby (999999 /
   0) a predvolené texty má JEDINÝ zdroj `shop-availability/states.ts` —
-  nikdy literál inde. **Výnimka „povoliť mínus"** (`negativeAmount` 1, ~124
+  nikdy literál inde. Predvolené texty sú globálne nastavenie obchodu: appka
+  ich do poľa riadka nezapisuje (rozhodnutie majiteľa 7. 12. 2026, výslovný
+  text by nastavenie prepísal), prázdne pole je preto bežný tvar a starý
+  výslovný „Skladom" / „Momentálne vypredané" sa vyprázdni pri zápise riadka
+  (`.claude/rules/shoptet-writeback.md`). **Výnimka „povoliť mínus"** (`negativeAmount` 1, ~124
   produktov k 3. 12. 2026) sa pri zásobe 0 kúpiť dá, appka ju zatiaľ vedie ako
   `out_of_stock` (nerieši sa — ak to bude treba, rozhodne o tom vlastný ticket).
   Prvý import po nasadení preklasifikuje varianty so zásobou <= 0 a prázdnym

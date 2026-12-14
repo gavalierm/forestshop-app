@@ -26,8 +26,9 @@ export const HIDDEN_VISIBILITIES: readonly string[] = [
 // ale u NÁS ešte nie je skladom. Stav (`deriveVariantState`) o ňom rozhoduje
 // zásoba ako pri každom inom texte; automatizácia „Vypredané → Skladom" (issue
 // 526) ho však sleduje aj vtedy, keď je `sellable`: keď ho dodávateľ potvrdene
-// má, prepnúť naň „Skladom". Aby interpretácia tohto reťazca ostala v JEDNOM
-// súbore a nerozišla sa so SQL, `restock/queries.ts` importuje tento zoznam a
+// má, zapíše mu zásobu 999999 a pole s predobjednávkovým textom vyprázdni
+// (tvar „predáva sa" od rozhodnutia majiteľa 7. 12. 2026, `restock/run.ts`). Aby
+// interpretácia tohto reťazca ostala v JEDNOM súbore a nerozišla sa so SQL, `restock/queries.ts` importuje tento zoznam a
 // matchuje ho na `variant.availability_text` (LEN na `sellable` riadkoch —
 // vypnutý/detailOnly predobjednávkový variant je už `discontinued` resp. mimo
 // `visible`, takže sa kotvou `state='sellable'` + `visibility` filtrom vylúči

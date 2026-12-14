@@ -7,10 +7,18 @@
 import { eq, inArray } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { restockEvents, restockSettings, variants } from "../../db/schema.js";
+import { log } from "../../logger.js";
+import { PREORDER_MARKERS } from "../catalog/availability.js";
 import type { ShoptetImportConfig } from "../shoptet-writeback/config.js";
-import { buildRestockCsv } from "../shoptet-writeback/csv.js";
+import { buildClearAvailabilityCsv, buildRestockCsv } from "../shoptet-writeback/csv.js";
 import { runShoptetImportIsolated } from "../shoptet-writeback/playwright-import.js";
-import { availabilityWrite } from "../shop-availability/states.js";
+import {
+  AVAILABILITY_FIELDS,
+  availabilityTextCleanup,
+  availabilityWrite,
+  type AvailabilityTextCleanup,
+  type StoredAvailabilityTexts,
+} from "../shop-availability/states.js";
 import {
   MAX_PER_RUN,
   RESTOCK_RUN_LOCK_KEY,
@@ -25,6 +33,13 @@ export type RestockRunResult =
       readonly switched: number;
       readonly overLimit: number;
       readonly codes: readonly string[];
+      /** Zapnuté veľkosti s iným ručným textom dostupnosti — appka ho nemení,
+       * iba ohlási (rozhodnutie majiteľa 7. 12. 2026). */
+      readonly customAvailabilityTextCodes: readonly string[];
+      /** Zlyhané vyprázdnenie (starý text Skladom / Momentálne vypredané,
+       * predobjednávka) — zapnutie platí; predobjednávkový variant ostáva
+       * kandidátom a ďalší beh vyprázdnenie zopakuje. */
+      readonly warnings: readonly string[];
     }
   | {
       readonly status: "failed";
@@ -64,16 +79,20 @@ export async function runRestockLocked(options: RunRestockOptions): Promise<Rest
   const { picked, overLimit } = await selectRestockCandidates(db, now, limit);
   if (picked.length === 0) return { status: "nothing_to_do", overLimit: 0 };
 
-  // Kanonický riadok „predáva sa" (`shop-availability/states.ts`): zásoba
-  // 999999 + Skladom / Momentálne vypredané. Obchod je od 3. 12. 2026 riadený
-  // zásobou — bez zásoby > 0 sa produkt kúpiť nedá, takže pravidlo issue 219
-  // („zásoba sa nezapisuje") je historické. Nič iné sa nezapisuje.
+  // Kanonický riadok „predáva sa" (`shop-availability/states.ts`): IBA zásoba
+  // 999999. Obchod je od 3. 12. 2026 riadený zásobou — bez zásoby > 0 sa
+  // produkt kúpiť nedá, takže pravidlo issue 219 („zásoba sa nezapisuje") je
+  // historické. Texty dostupnosti sa nezapisujú (rozhodnutie majiteľa
+  // 7. 12. 2026: prázdne pole = predvolený text obchodu); starý výslovný
+  // „Skladom" / „Momentálne vypredané" a pri predobjednávkovej vetve text
+  // predobjednávky vyprázdni `clearLegacyAvailabilityTexts` až po potvrdenom
+  // zápise. Nič iné sa nezapisuje.
   const selling = availabilityWrite("selling");
   const csv = buildRestockCsv(
-    picked.map((candidate) => ({ code: candidate.variantCode, pairCode: candidate.pairCode ?? "", ...selling })),
+    picked.map((candidate) => ({ code: candidate.variantCode, pairCode: candidate.pairCode ?? "", stock: selling.stock })),
   );
 
-  const outcome = await importToShoptet({ config, csv, expectedRows: picked.length });
+  const outcome = await importToShoptet({ config, csv, expectedRows: picked.length, applyEmptyValues: false });
   if (!outcome.ok) {
     // Nezapisuje sa ŽIADNY záznam o prepnutí — import je všetko-alebo-nič,
     // takže tvrdiť, že sa niečo preplo, by bola lož. Kandidáti ostávajú
@@ -104,12 +123,82 @@ export async function runRestockLocked(options: RunRestockOptions): Promise<Rest
       .set({ stock: selling.stock })
       .where(inArray(variants.code, picked.map((candidate) => candidate.variantCode)));
   });
+  const { customAvailabilityTextCodes, warnings } = await clearLegacyAvailabilityTexts(db, config, importToShoptet, picked);
   return {
     status: "ok",
     switched: picked.length,
     overLimit,
     codes: picked.map((candidate) => candidate.variantCode),
+    customAvailabilityTextCodes,
+    warnings,
   };
+}
+
+/**
+ * Rozhodnutie majiteľa 7. 12. 2026: výslovný text „Skladom" / „Momentálne
+ * vypredané" v poli riadka prepisuje predvolený text obchodu — je to starý
+ * tvar zápisu appky a pri zapnutí riadka sa vyprázdni (`availabilityTextCleanup`
+ * nad uloženými textami z posledného importu). Každé pole ide samostatným
+ * importom `code;<pole>` s voľbou „aplikovať prázdne hodnoty"
+ * (`buildClearAvailabilityCsv`); pole bez riadkov sa vynechá. Iný ručný text
+ * (napr. „Do 3 dní") ostáva a ohlási sa.
+ *
+ * Predobjednávková vetva (issue 526, `reason` "preorder"): jej účel je
+ * prepnúť predobjednávku na „predáva sa", ktorý je po rozhodnutí majiteľa
+ * 7. 12. 2026 zásoba 999999 a PRÁZDNE polia (predtým prepis na „Skladom").
+ * Pole s predobjednávkovým textom (`PREORDER_MARKERS`, v ktoromkoľvek z dvoch
+ * polí) sa preto vyprázdni tým istým importom — inak by variant ostal
+ * kandidátom a restock ho vyberal pri každom behu (`restock/queries.ts`).
+ *
+ * Beží AŽ po potvrdenom hlavnom importe a zázname prepnutia a jeho zlyhanie
+ * (mäkké aj výnimka) zapnutie NEZRUŠÍ: predaj je dôležitejší a starý výslovný
+ * text je rovnaký ako predvolený, zákazník vidí to isté. Zlyhanie sa zaloguje
+ * a vráti ako varovanie vo výsledku behu. Starý text sa vyprázdni pri ďalšom
+ * zápise riadka; predobjednávkový variant ostáva kandidátom, takže ďalší beh
+ * vyprázdnenie zopakuje (idempotentné). Po výnimke (prihlásenie, blok
+ * Shoptetu) sa ďalšie pole neskúša, aby nepribúdali požiadavky na e-shop.
+ */
+async function clearLegacyAvailabilityTexts(
+  db: Database,
+  config: ShoptetImportConfig,
+  importToShoptet: typeof runShoptetImportIsolated,
+  picked: readonly RestockCandidate[],
+): Promise<{ readonly customAvailabilityTextCodes: readonly string[]; readonly warnings: readonly string[] }> {
+  const codes = picked.map((candidate) => candidate.variantCode);
+  const stored = await db
+    .select({ code: variants.code, availabilityInStockText: variants.availabilityInStockText, availabilityOutOfStockText: variants.availabilityOutOfStockText })
+    .from(variants)
+    .where(inArray(variants.code, codes));
+  const byCode = new Map(stored.map((row) => [row.code, row]));
+  const cleanups = picked.flatMap((candidate) => {
+    const texts = byCode.get(candidate.variantCode);
+    return texts === undefined ? [] : [{ code: candidate.variantCode, cleanup: restockTextCleanup(texts, candidate.reason === "preorder") }];
+  });
+  const customAvailabilityTextCodes = cleanups.filter((c) => c.cleanup.custom.length > 0).map((c) => c.code);
+  if (customAvailabilityTextCodes.length > 0) {
+    log.warn(
+      { customAvailabilityTextCodes },
+      "Vypredané → Skladom: zapnutá veľkosť má iný ručný text dostupnosti (nie Skladom / Momentálne vypredané) — text ostáva bez zmeny, posúď ho v Shoptete",
+    );
+  }
+
+  const warnings: string[] = [];
+  for (const field of AVAILABILITY_FIELDS) {
+    const clear = cleanups.filter((c) => c.cleanup.clear.includes(field)).map((c) => c.code);
+    if (clear.length === 0) continue;
+    try {
+      const csv = buildClearAvailabilityCsv(field, clear.map((code) => ({ code, [field]: "" })));
+      const outcome = await importToShoptet({ config, csv, expectedRows: clear.length, applyEmptyValues: true });
+      if (!outcome.ok) warnings.push(`Vyprázdnenie ${field} zlyhalo (${clear.join(", ")}): ${outcome.errorDetail ?? "bez bližšieho popisu"}`);
+    } catch (error) {
+      warnings.push(`Vyprázdnenie ${field} zlyhalo (${clear.join(", ")}): ${error instanceof Error ? error.message : String(error)}`);
+      break;
+    }
+  }
+  if (warnings.length > 0) {
+    log.warn({ warnings }, "Vypredané → Skladom: zapnutie platí, ale vyprázdnenie starého textu dostupnosti zlyhalo — vyprázdni sa pri ďalšom zápise riadka");
+  }
+  return { customAvailabilityTextCodes, warnings };
 }
 
 async function recordEvents(db: Pick<Database, "insert">, writtenAt: Date, picked: readonly RestockCandidate[]): Promise<void> {
@@ -145,4 +234,26 @@ export async function setRestockEnabled(db: Database, enabled: boolean, now: Dat
     .insert(restockSettings)
     .values({ id: RESTOCK_SETTINGS_ID, enabled, updatedAt: now })
     .onConflictDoUpdate({ target: restockSettings.id, set: { enabled, updatedAt: now } });
+}
+
+function isPreorderText(text: string): boolean {
+  const lower = text.toLowerCase();
+  return PREORDER_MARKERS.some((marker) => lower.includes(marker));
+}
+
+/**
+ * `availabilityTextCleanup("selling")` a navyše pri predobjednávkovom
+ * kandidátovi vyprázdniť KAŽDÉ pole s predobjednávkovým textom (nie je to
+ * „iný ručný text", ktorý sa iba ohlási — `clearLegacyAvailabilityTexts`).
+ */
+function restockTextCleanup(texts: StoredAvailabilityTexts, preorder: boolean): AvailabilityTextCleanup {
+  const base = availabilityTextCleanup("selling", texts);
+  if (!preorder) return base;
+  const preorderFields = AVAILABILITY_FIELDS.filter((field) =>
+    isPreorderText(field === "availabilityInStock" ? texts.availabilityInStockText : texts.availabilityOutOfStockText),
+  );
+  return {
+    clear: AVAILABILITY_FIELDS.filter((field) => base.clear.includes(field) || preorderFields.includes(field)),
+    custom: base.custom.filter((field) => !preorderFields.includes(field)),
+  };
 }

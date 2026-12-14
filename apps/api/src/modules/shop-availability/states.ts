@@ -5,21 +5,29 @@
 // Od 3. 12. 2026 je obchod riadený ZÁSOBOU (Shoptet: „Nákup do mínusu =
 // Nepovoliť – zobraziť produkt"). Platné dostupnosti v Shoptete sú LEN tri
 // (`VALID_AVAILABILITY_NAMES`). Shoptet pri CSV importe s NEZNÁMYM názvom
-// dostupnosti založí NOVÚ dostupnosť — preto každý builder CSV, ktorý texty
+// dostupnosti založí NOVÚ dostupnosť — preto každý builder CSV, ktorý text
 // dostupnosti zapisuje, volá pre KAŽDÝ NEPRÁZDNY text
-// `assertValidAvailabilityName` (fail-closed: radšej nič nenahrať, než vyrobiť
-// štvrtú dostupnosť).
+// `assertWritableAvailabilityText` (fail-closed: radšej nič nenahrať, než
+// vyrobiť štvrtú dostupnosť).
+//
+// Rozhodnutie majiteľa 7. 12. 2026: obchod má predvolené texty dostupnosti v
+// globálnom nastavení („Skladom" pri zásobe > 0, „Momentálne vypredané" pri
+// nule) a výslovný text v poli riadka ho PREPISUJE. Appka preto texty „Skladom"
+// ani „Momentálne vypredané" NIKDY nezapíše (poistka ich odmietne) a pri
+// zápise riadka vyprázdni ich starý výslovný tvar (`availabilityTextCleanup`).
+// Iný ručný text (napr. „Do 3 dní") nemení a ohlási ho.
 //
 // Tri stavy, ktoré appka zapisuje:
-//  - predáva sa: zásoba 999999, texty Skladom / Momentálne vypredané;
-//  - vypredané: zásoba 0, texty rovnaké (text pri nule prepne Shoptet sám);
+//  - predáva sa: zásoba 999999, OBE polia dostupnosti prázdne;
+//  - vypredané: zásoba 0, OBE polia prázdne (text prepne Shoptet sám podľa zásoby);
 //  - predaj skončil (rozhodnutie majiteľa 5. 12. 2026): zásoba 0,
-//    `availabilityOutOfStock` „Predaj skončil", `availabilityInStock` PRÁZDNE.
-//    Prázdne pole Shoptet pri bežnom importe ignoruje — vyprázdni ho iba
-//    samostatný import `code;availabilityInStock` s voľbou „aplikovať prázdne
-//    hodnoty" (`buildClearInStockCsv`, tretia fáza stavového zápisu).
+//    `availabilityOutOfStock` „Predaj skončil" (jediný zapisovaný text),
+//    `availabilityInStock` PRÁZDNE (s akýmkoľvek textom).
 //    Viditeľnosť variantu (`variantVisibility`) rieši volajúci
 //    (`pickVisibleSaleEndedVariant`).
+// Prázdne pole Shoptet pri bežnom importe ignoruje — vyprázdni ho iba
+// samostatný import `code;<jedno pole dostupnosti>` s voľbou „aplikovať
+// prázdne hodnoty" (`buildClearAvailabilityCsv`), po hlavnom importe riadka.
 // Čítanie stavu z exportu je `catalog/availability.ts`'s `deriveVariantState`,
 // postavené na predvolených textoch a značke ukončenia odtiaľto. Starý tvar
 // (oba texty „Predaj skončil", aj historické „Predaj výrobku skončil") sa pri
@@ -82,39 +90,90 @@ export function isSaleEndedVariant(variant: StoredVariantAvailability): boolean 
   );
 }
 
+// Predvolené texty obchodu (globálne nastavenie Shoptetu). Výslovne zapísané v
+// poli riadka by nastavenie prepísali — appka ich nezapisuje a ich starý
+// výslovný tvar pri zápise riadka vyprázdni (rozhodnutie majiteľa 7. 12. 2026).
+const SHOP_DEFAULT_TEXTS: readonly string[] = [AVAILABILITY_IN_STOCK, AVAILABILITY_OUT_OF_STOCK];
+
 /**
  * Poistka pred zápisom: text dostupnosti, ktorý ide do Shoptetu, MUSÍ byť
- * jeden z troch platných názvov. Inak vyhodí — builder CSV tak nič nevyrobí a
- * nič sa nenahrá (Shoptet by neznámy názov založil ako novú dostupnosť).
+ * jeden z troch platných názvov (Shoptet by neznámy názov založil ako novú
+ * dostupnosť) a NESMIE byť predvolený text obchodu „Skladom" / „Momentálne
+ * vypredané" (rozhodnutie majiteľa 7. 12. 2026) — ostáva tak jediný zapisovaný
+ * text „Predaj skončil". Inak vyhodí — builder CSV nič nevyrobí a nič sa nenahrá.
  */
-export function assertValidAvailabilityName(text: string): void {
+export function assertWritableAvailabilityText(text: string): void {
   if (!(VALID_AVAILABILITY_NAMES as readonly string[]).includes(text)) {
     throw new Error(
       `Neplatný názov dostupnosti „${text}" — Shoptet by ho pri importe založil ako novú dostupnosť. Povolené sú iba: ${VALID_AVAILABILITY_NAMES.join(", ")}.`,
+    );
+  }
+  if (SHOP_DEFAULT_TEXTS.includes(text)) {
+    throw new Error(
+      `Text dostupnosti „${text}" je predvolený text obchodu — výslovný zápis by prepísal globálne nastavenie Shoptetu (rozhodnutie majiteľa 7. 12. 2026); pole sa nechá prázdne.`,
     );
   }
 }
 
 export type ShopWriteState = "selling" | "sold_out" | "sale_ended";
 
+/** Pole dostupnosti riadku v Shoptete (stĺpec CSV importu aj exportu). */
+export type AvailabilityField = "availabilityInStock" | "availabilityOutOfStock";
+export const AVAILABILITY_FIELDS: readonly AvailabilityField[] = ["availabilityInStock", "availabilityOutOfStock"];
+
 export interface AvailabilityWrite {
   readonly stock: number;
-  /** Prázdne = pole sa vyprázdni (len „predaj skončil") — NIE v tom istom
-   * importe ako ostatné stĺpce, ale samostatným vyprázdňovacím importom
-   * (`buildClearInStockCsv`). */
-  readonly availabilityInStock: AvailabilityName | "";
-  readonly availabilityOutOfStock: AvailabilityName;
+  /** Jediný text, ktorý appka zapisuje (len „predaj skončil"); chýba = stĺpec
+   * sa v hlavnom importe neposiela. */
+  readonly availabilityOutOfStock?: typeof AVAILABILITY_SALE_ENDED;
 }
 
 const WRITES: Readonly<Record<ShopWriteState, AvailabilityWrite>> = {
-  selling: { stock: STOCK_IN_STOCK, availabilityInStock: AVAILABILITY_IN_STOCK, availabilityOutOfStock: AVAILABILITY_OUT_OF_STOCK },
-  sold_out: { stock: STOCK_OUT_OF_STOCK, availabilityInStock: AVAILABILITY_IN_STOCK, availabilityOutOfStock: AVAILABILITY_OUT_OF_STOCK },
-  sale_ended: { stock: STOCK_OUT_OF_STOCK, availabilityInStock: "", availabilityOutOfStock: AVAILABILITY_SALE_ENDED },
+  selling: { stock: STOCK_IN_STOCK },
+  sold_out: { stock: STOCK_OUT_OF_STOCK },
+  sale_ended: { stock: STOCK_OUT_OF_STOCK, availabilityOutOfStock: AVAILABILITY_SALE_ENDED },
 };
 
-/** Zásoba a texty dostupnosti pre zapisovaný stav. */
+/** Zásoba a jediný zapisovaný text dostupnosti pre zapisovaný stav. */
 export function availabilityWrite(state: ShopWriteState): AvailabilityWrite {
   return WRITES[state];
+}
+
+/** Uložené texty dostupnosti variantu z posledného katalógového importu. */
+export interface StoredAvailabilityTexts {
+  readonly availabilityInStockText: string;
+  readonly availabilityOutOfStockText: string;
+}
+
+export interface AvailabilityTextCleanup {
+  /** Polia, ktoré treba po hlavnom importe riadka vyprázdniť (`buildClearAvailabilityCsv`). */
+  readonly clear: readonly AvailabilityField[];
+  /** Polia s iným ručným textom — appka ich nemení a ohlási. */
+  readonly custom: readonly AvailabilityField[];
+}
+
+/**
+ * Čo urobiť s uloženými textami dostupnosti variantu, keď mu appka zapisuje
+ * stav `state` (rozhodnutie majiteľa 7. 12. 2026):
+ *  - pole, ktoré zapisuje hlavný import („Predaj skončil" v
+ *    `availabilityOutOfStock`), ani prázdne pole sa neriešia;
+ *  - „predaj skončil": `availabilityInStock` s AKÝMKOĽVEK textom sa vyprázdni;
+ *  - inak výslovný text PRESNE „Skladom" alebo „Momentálne vypredané" (v
+ *    ktoromkoľvek poli) je starý tvar zápisu → vyprázdni sa;
+ *  - iný text (napr. „Do 3 dní") ostáva a ohlási sa.
+ */
+export function availabilityTextCleanup(state: ShopWriteState, stored: StoredAvailabilityTexts): AvailabilityTextCleanup {
+  const write = WRITES[state];
+  const clear: AvailabilityField[] = [];
+  const custom: AvailabilityField[] = [];
+  for (const field of AVAILABILITY_FIELDS) {
+    const text = field === "availabilityInStock" ? stored.availabilityInStockText : stored.availabilityOutOfStockText;
+    if (text === "") continue;
+    if (field === "availabilityOutOfStock" && write.availabilityOutOfStock !== undefined) continue;
+    if (state === "sale_ended" || SHOP_DEFAULT_TEXTS.includes(text)) clear.push(field);
+    else custom.push(field);
+  }
+  return { clear, custom };
 }
 
 /** Variant ukončeného produktu, ako ho pozná posledný katalógový import. */

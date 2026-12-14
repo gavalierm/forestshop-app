@@ -11,7 +11,7 @@
  * voľby vo formulári.
  */
 
-import { assertValidAvailabilityName } from "../shop-availability/states.js";
+import { AVAILABILITY_FIELDS, assertWritableAvailabilityText, type AvailabilityField } from "../shop-availability/states.js";
 import { csvSafe } from "./formula-guard.js";
 
 export interface WritebackRow {
@@ -85,18 +85,23 @@ export function buildWritebackCsv(rows: readonly WritebackRow[]): Buffer {
   return Buffer.from(bom + lines.join("\r\n") + "\r\n", "utf8");
 }
 
-// Texty dostupnosti idú do Shoptetu LEN cez tieto buildery a každý z nich
-// pred zápisom overí, že KAŽDÝ zapisovaný (neprázdny) text je jeden z troch
-// platných názvov (`shop-availability/states.ts`). Neznámy názov by Shoptet
-// pri importe založil ako NOVÚ dostupnosť — builder preto vyhodí a nič sa
-// nenahrá. Prázdny text sem nepatrí nikdy (assert ho odmietne): stavový riadok
-// „Predaj skončil" stĺpec `availabilityInStock` vôbec nenesie
-// (`stateCsvColumns`) a vyprázdni ho samostatný `buildClearInStockCsv`.
-function availabilityCells(row: { readonly stock: number; readonly availabilityInStock: string; readonly availabilityOutOfStock: string }, withInStock = true): string[] {
-  if (withInStock) assertValidAvailabilityName(row.availabilityInStock);
-  assertValidAvailabilityName(row.availabilityOutOfStock);
-  if (!Number.isInteger(row.stock)) throw new Error(`Neplatná zásoba „${String(row.stock)}" — musí byť celé číslo`);
-  return [String(row.stock), ...(withInStock ? [row.availabilityInStock] : []), row.availabilityOutOfStock];
+function stockCell(stock: number): string {
+  if (!Number.isInteger(stock)) throw new Error(`Neplatná zásoba „${String(stock)}" — musí byť celé číslo`);
+  return String(stock);
+}
+
+// Text dostupnosti ide do Shoptetu LEN cez `buildStatesCsv` (jediný
+// zapisovaný text je „Predaj skončil") a builder pred zápisom overí KAŽDÝ
+// zapisovaný (neprázdny) text cez `assertWritableAvailabilityText`
+// (`shop-availability/states.ts`): neznámy názov by Shoptet pri importe založil
+// ako NOVÚ dostupnosť a výslovné „Skladom" / „Momentálne vypredané" by
+// prepísalo predvolený text obchodu (rozhodnutie majiteľa 7. 12. 2026) —
+// builder preto vyhodí a nič sa nenahrá. Prázdny text sem nepatrí nikdy
+// (assert ho odmietne): pole vyprázdňuje iba samostatný
+// `buildClearAvailabilityCsv`.
+function availabilityCells(row: { readonly stock: number; readonly availabilityOutOfStock?: string }): string[] {
+  if (row.availabilityOutOfStock !== undefined) assertWritableAvailabilityText(row.availabilityOutOfStock);
+  return [stockCell(row.stock), ...(row.availabilityOutOfStock === undefined ? [] : [row.availabilityOutOfStock])];
 }
 
 // issue 213: prepnutie vypredaného produktu späť na „Skladom". Vlastný tvar
@@ -106,26 +111,26 @@ function availabilityCells(row: { readonly stock: number; readonly availabilityI
 // Shoptetu, nikdy sa stĺpce neskladajú mimo tohto modulu.
 //
 // Obchod riadený zásobou (3. 12. 2026): zapisuje sa kanonický riadok „predáva
-// sa" (`availabilityWrite("selling")` — zásoba 999999, Skladom / Momentálne
-// vypredané). `productVisibility` sa NEZAPISUJE — automatizácia vyberá len
-// `visible` produkty, stĺpec by len prepisoval existujúci stav. Pravidlo issue
-// 219 („zásoba sa nezapisuje") je historické: bez zásoby > 0 sa dnes produkt
-// kúpiť nedá.
+// sa" (`availabilityWrite("selling")` — IBA zásoba 999999). Texty dostupnosti
+// sa NEZAPISUJÚ (rozhodnutie majiteľa 7. 12. 2026: prázdne pole = predvolený
+// text obchodu; starý výslovný text vyprázdni po tomto importe
+// `buildClearAvailabilityCsv`, `restock/run.ts`). `productVisibility` sa
+// NEZAPISUJE — automatizácia vyberá len `visible` produkty, stĺpec by len
+// prepisoval existujúci stav. Pravidlo issue 219 („zásoba sa nezapisuje") je
+// historické: bez zásoby > 0 sa dnes produkt kúpiť nedá.
 export interface RestockCsvRow {
   readonly code: string;
   readonly pairCode: string;
   readonly stock: number;
-  readonly availabilityInStock: string;
-  readonly availabilityOutOfStock: string;
 }
 
-const RESTOCK_HEADER = ["code", "pairCode", "stock", "availabilityInStock", "availabilityOutOfStock"] as const;
+const RESTOCK_HEADER = ["code", "pairCode", "stock"] as const;
 
 export function buildRestockCsv(rows: readonly RestockCsvRow[]): Buffer {
   if (rows.length === 0) {
     throw new Error("buildRestockCsv: žiadne riadky na zápis — CSV sa nesmie nahrať prázdne");
   }
-  const lines = [rowToLine(RESTOCK_HEADER), ...rows.map((r) => dataRowToLine([r.code, r.pairCode, ...availabilityCells(r)]))];
+  const lines = [rowToLine(RESTOCK_HEADER), ...rows.map((r) => dataRowToLine([r.code, r.pairCode, stockCell(r.stock)]))];
   const bom = "\uFEFF";
   return Buffer.from(bom + lines.join("\r\n") + "\r\n", "utf8");
 }
@@ -139,14 +144,17 @@ export function buildRestockCsv(rows: readonly RestockCsvRow[]): Buffer {
 // bunky: prázdnu bunku Shoptet pri importe s applyEmptyValues 0 ignoruje, ale
 // s applyEmptyValues 1 hodnotu vymaže (`seoTitle`, overené 28. 11. 2026) —
 // „nemeniť" tak nesmie závisieť od voľby vo formulári. Vyprázdniť pole vie
-// iba import s applyEmptyValues 1 (`buildClearInStockCsv`). Preto:
-//  - „Nie je skladom" → `stock;availabilityInStock;availabilityOutOfStock`
-//    (vypredané, `availabilityWrite("sold_out")`), BEZ `productVisibility`
-//    (predtým `visible` zobrazilo aj produkt, ktorý majiteľ skryl);
+// iba import s applyEmptyValues 1 (`buildClearAvailabilityCsv`). Preto:
+//  - „Nie je skladom" → IBA `stock` = 0 (vypredané,
+//    `availabilityWrite("sold_out")`; rozhodnutie majiteľa 7. 12. 2026: text
+//    prepne Shoptet sám podľa zásoby, starý výslovný „Skladom" / „Momentálne
+//    vypredané" vyprázdni `buildClearAvailabilityCsv`), BEZ
+//    `productVisibility` (predtým `visible` zobrazilo aj produkt, ktorý
+//    majiteľ skryl);
 //  - „Už sa nebude predávať" (rozhodnutie majiteľa 5. 12. 2026) →
 //    `stock;availabilityOutOfStock` = `0;Predaj skončil` BEZ
 //    `availabilityInStock` (prázdna bunka by sa pri bežnom importe ignorovala;
-//    pole vyprázdni samostatný `buildClearInStockCsv`), navyše
+//    pole vyprázdni samostatný `buildClearAvailabilityCsv`), navyše
 //    `variantVisibility` (0, jediná viditeľná veľkosť 1) a
 //    `productVisibility=detailOnly` LEN pri produkte, ktorý je dnes
 //    `visible`/`detailOnly` (skrytý/blokovaný ostáva, stĺpec sa preň neposiela).
@@ -159,10 +167,9 @@ export interface StateCsvRow {
   readonly code: string;
   readonly pairCode: string;
   readonly stock: number;
-  /** Prázdne = stĺpec sa v tomto importe NEPOSIELA (ukončený riadok, pole
-   * vyprázdni až `buildClearInStockCsv`). */
-  readonly availabilityInStock: string;
-  readonly availabilityOutOfStock: string;
+  /** Len ukončený riadok („Predaj skončil"); chýba = stĺpec sa NEPOSIELA
+   * (vypredaný riadok nesie iba zásobu). */
+  readonly availabilityOutOfStock?: string;
   /** Len ukončený produkt s variantmi: "0" skrytá veľkosť, "1" jediná viditeľná. */
   readonly variantVisibility?: "0" | "1";
   /** Len ukončený produkt, ktorý je dnes `visible`/`detailOnly`. */
@@ -177,8 +184,7 @@ export function stateCsvColumns(row: StateCsvRow): readonly string[] {
     ...(row.productVisibility === undefined ? [] : ["productVisibility"]),
     ...(row.variantVisibility === undefined ? [] : ["variantVisibility"]),
     "stock",
-    ...(row.availabilityInStock === "" ? [] : ["availabilityInStock"]),
-    "availabilityOutOfStock",
+    ...(row.availabilityOutOfStock === undefined ? [] : ["availabilityOutOfStock"]),
   ];
 }
 
@@ -236,7 +242,7 @@ export function buildStatesCsv(rows: readonly StateCsvRow[]): Buffer {
         r.pairCode,
         ...(r.productVisibility === undefined ? [] : [r.productVisibility]),
         ...(r.variantVisibility === undefined ? [] : [r.variantVisibility]),
-        ...availabilityCells(r, r.availabilityInStock !== ""),
+        ...availabilityCells(r),
       ]);
     }),
   ];
@@ -244,18 +250,22 @@ export function buildStatesCsv(rows: readonly StateCsvRow[]): Buffer {
   return Buffer.from(bom + lines.join("\r\n") + "\r\n", "utf8");
 }
 
-// Tretia fáza „Už sa nebude predávať" (rozhodnutie majiteľa 5. 12. 2026):
-// vyprázdnenie `availabilityInStock`. Shoptet prázdnu bunku pri bežnom importe
-// (applyEmptyValues 0) IGNORUJE; vyprázdni ju iba import s voľbou „aplikovať
-// prázdne hodnoty" (applyEmptyValues 1) — a tá by vymazala KAŽDÝ prázdny
-// stĺpec v súbore. Preto tento builder pustí IBA hlavičku
-// `code;availabilityInStock` a IBA prázdne hodnoty (overené naživo 5. 12. 2026
-// na skúšobnom produkte: zmenil sa iba tento stĺpec); akýkoľvek iný tvar
-// vyhodí, aby applyEmptyValues 1 nikdy nešlo s iným stĺpcom. Jediný volajúci
-// je `run-state-writeback.ts` a nahráva výsledok s `applyEmptyValues: true`.
-export const CLEAR_IN_STOCK_HEADER = ["code", "availabilityInStock"] as const;
-
-export function buildClearInStockCsv(rows: readonly Readonly<Record<string, string>>[]): Buffer {
+// Vyprázdňovací import (rozhodnutie majiteľa 5. a 7. 12. 2026): Shoptet
+// prázdnu bunku pri bežnom importe (applyEmptyValues 0) IGNORUJE; vyprázdni ju
+// iba import s voľbou „aplikovať prázdne hodnoty" (applyEmptyValues 1) — a tá
+// by vymazala KAŽDÝ prázdny stĺpec v súbore. Preto tento builder pustí IBA
+// hlavičku `code;<column>`, kde `column` je JEDNO pole dostupnosti
+// (`availabilityInStock` alebo `availabilityOutOfStock`), a IBA prázdne
+// hodnoty (`code;availabilityInStock` overené naživo 5. 12. 2026 na skúšobnom
+// produkte: zmenil sa iba tento stĺpec); dve polia = dva samostatné importy.
+// Akýkoľvek iný tvar vyhodí, aby applyEmptyValues 1 nikdy nešlo s iným
+// stĺpcom. Volajúci (`run-state-writeback.ts`, `restock/run.ts`) nahrávajú
+// výsledok s `applyEmptyValues: true`.
+export function buildClearAvailabilityCsv(column: AvailabilityField, rows: readonly Readonly<Record<string, string>>[]): Buffer {
+  if (!AVAILABILITY_FIELDS.includes(column)) {
+    throw new Error(`buildClearAvailabilityCsv: vyprázdniť sa smie iba pole dostupnosti (${AVAILABILITY_FIELDS.join(", ")}), dostal som ${column}`);
+  }
+  const header = ["code", column] as const;
   // Dedup podľa `code` (prvý vyhráva) — rovnaká obranná vrstva ako `dedupeStateRowsByCode`.
   const seen = new Set<string>();
   const deduped = rows.filter((r) => {
@@ -265,19 +275,19 @@ export function buildClearInStockCsv(rows: readonly Readonly<Record<string, stri
     return true;
   });
   if (deduped.length === 0) {
-    throw new Error("buildClearInStockCsv: žiadne riadky na zápis — CSV sa nesmie nahrať prázdne");
+    throw new Error("buildClearAvailabilityCsv: žiadne riadky na zápis — CSV sa nesmie nahrať prázdne");
   }
   const lines = [
-    rowToLine(CLEAR_IN_STOCK_HEADER),
+    rowToLine(header),
     ...deduped.map((r) => {
       const columns = Object.keys(r);
-      if (columns.join(";") !== CLEAR_IN_STOCK_HEADER.join(";")) {
-        throw new Error(`buildClearInStockCsv: povolené sú iba stĺpce ${CLEAR_IN_STOCK_HEADER.join(";")}, dostal som ${columns.join(";")}`);
+      if (columns.join(";") !== header.join(";")) {
+        throw new Error(`buildClearAvailabilityCsv: povolené sú iba stĺpce ${header.join(";")}, dostal som ${columns.join(";")}`);
       }
       const code = r["code"] ?? "";
-      if (code === "") throw new Error("buildClearInStockCsv: riadok bez kódu");
-      if (r["availabilityInStock"] !== "") {
-        throw new Error(`buildClearInStockCsv: availabilityInStock musí byť prázdne (kód ${code})`);
+      if (code === "") throw new Error("buildClearAvailabilityCsv: riadok bez kódu");
+      if (r[column] !== "") {
+        throw new Error(`buildClearAvailabilityCsv: ${column} musí byť prázdne (kód ${code})`);
       }
       return dataRowToLine([code, ""]);
     }),

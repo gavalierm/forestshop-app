@@ -403,29 +403,42 @@ paths:
   nezrozumiteľnom „locator.fill: Timeout". Predpona správy prežije IPC z dieťa
   procesu. Fixtúra: `startShoptetFixture({ blocked: true })`. Plné pravidlá:
   `.claude/rules/shoptet-http.md`.
-- **Do Shoptetu sa zapisujú LEN tri platné dostupnosti — Skladom, Momentálne
-  vypredané, Predaj skončil (obchod riadený zásobou od 3. 12. 2026).** Shoptet
+- **Appka nikdy nezapíše text dostupnosti „Skladom" ani „Momentálne
+  vypredané"; jediný zapisovaný text je „Predaj skončil" (rozhodnutie majiteľa
+  7. 12. 2026).** Obchod má predvolené texty dostupnosti v globálnom nastavení
+  (Shoptet ich ukáže pri PRÁZDNOM poli podľa zásoby) a výslovný text v poli
+  riadka nastavenie PREPISUJE. Preto: predáva sa = zásoba 999999 a OBE polia
+  (`availabilityInStock`, `availabilityOutOfStock`) prázdne; vypredané =
+  zásoba 0 a OBE polia prázdne (text prepne Shoptet sám); predaj skončil =
+  zásoba 0, `availabilityOutOfStock` „Predaj skončil", `availabilityInStock`
+  prázdne (s AKÝMKOĽVEK textom). Hlavný import nesie iba zásobu (a pri ukončení
+  „Predaj skončil"), polia sa vyprázdňujú samostatným importom (nižšie). Starý
+  výslovný text PRESNE „Skladom" / „Momentálne vypredané" (v ktoromkoľvek poli)
+  sa vyprázdni pri zápise TOHO riadka appkou (restock, stavový zápis), nie
+  hromadne; iný ručný text (napr. „Do 3 dní") ostáva, appka ho nemení a ohlási
+  (log + `customAvailabilityTextCodes` vo výsledku behu restocku aj stavového
+  zápisu v `job_run.detail`, karta na Upozorneniach sa nezakladá). Rozhodnutie
+  per riadok: `availabilityTextCleanup(state, uložené texty)`. Zásoby, tvar
+  riadkov (`availabilityWrite("selling" | "sold_out" | "sale_ended")`) aj
+  názvy má JEDINÝ zdroj `shop-availability/states.ts`. **Poistka:** Shoptet
   pri CSV importe s NEZNÁMYM názvom dostupnosti založí NOVÚ dostupnosť (napr.
   starý text „Vypredané" alebo „Predaj výrobku skončil" by vyrobil štvrtú a
-  piatu). Názvy, zásoby (predáva sa 999999, vypredané/ukončené 0) a tvar
-  riadkov (`availabilityWrite("selling" | "sold_out" | "sale_ended")`) má
-  JEDINÝ zdroj `shop-availability/states.ts`. **Poistka:** každý builder v
-  `csv.ts`, ktorý zapisuje texty dostupnosti (`buildRestockCsv`,
-  `buildStatesCsv`), volá cez `availabilityCells` `assertValidAvailabilityName`
-  pre KAŽDÝ zapisovaný (neprázdny) text — neplatný text VYHODÍ ešte pri
-  skladaní súboru, nič sa nenahrá (fail-closed). Prázdny text smie ísť IBA do
-  `availabilityInStock` vo vyprázdňovacom importe `buildClearInStockCsv` (nižšie).
-  Round-trip test (`states.test.ts`): každý zapísaný stav `deriveVariantState`
-  pri ďalšom importe prečíta ako ten istý stav.
+  piatu) — `buildStatesCsv` (jediný builder, ktorý text zapisuje) volá cez
+  `availabilityCells` `assertWritableAvailabilityText` pre KAŽDÝ zapisovaný
+  (neprázdny) text; neplatný názov aj „Skladom" / „Momentálne vypredané"
+  VYHODÍ ešte pri skladaní súboru, nič sa nenahrá (fail-closed). Prázdne pole
+  vyprázdňuje IBA `buildClearAvailabilityCsv` (nižšie). Round-trip test
+  (`states.test.ts`): každý zapísaný stav `deriveVariantState` pri ďalšom
+  importe prečíta ako ten istý stav.
 - **Stavový zápis z Párovania (od 3. 12. 2026) posiela LEN stĺpce, ktoré pre
   daný produkt mení, a žiadne prázdne bunky.** Prázdnu bunku Shoptet pri
   importe s `applyEmptyValues` 0 (všetky bežné importy appky) ignoruje a
   hodnota ostane; s `applyEmptyValues` 1 ju vymaže (`seoTitle`, overené
   28. 11. 2026) — „nemeniť" tak nesmie závisieť od voľby vo formulári.
-  „📦 Nie je skladom" → pre každú NEukončenú VEĽKOSŤ
-  `code;pairCode;stock;availabilityInStock;availabilityOutOfStock` =
-  `0;Skladom;Momentálne vypredané`, BEZ `productVisibility` (predtým `visible`
-  zobrazilo aj produkt, ktorý majiteľ skryl). Ukončená veľkosť
+  „📦 Nie je skladom" → pre každú NEukončenú VEĽKOSŤ IBA
+  `code;pairCode;stock` = `0` (bez textov, rozhodnutie majiteľa 7. 12. 2026),
+  BEZ `productVisibility` (predtým `visible` zobrazilo aj produkt, ktorý
+  majiteľ skryl). Ukončená veľkosť
   (`isSaleEndedVariant`: `variant_visibility` "0" alebo KTORÝKOĽVEK uložený
   text dostupnosti obsahuje „skon") sa nedotkne (prepísal by sa jej text
   „Predaj skončil"). Rozhoduje VEĽKOSŤ, nie `state`: vypredaná veľkosť
@@ -434,8 +447,8 @@ paths:
   ukončenými nemá čo zapísať a označí sa hneď (`noopProductKeys`).
   „🚫 Už sa nebude predávať" (rozhodnutie majiteľa 5. 12. 2026) → všetky živé
   varianty `stock=0` a `availabilityOutOfStock` „Predaj skončil", BEZ stĺpca
-  `availabilityInStock` (to pole má byť PRÁZDNE a vyprázdni ho tretia fáza,
-  nižšie), `variantVisibility` 0 okrem PRESNE JEDNEJ s 1 — všetky skryté =
+  `availabilityInStock` (to pole má byť PRÁZDNE a vyprázdni ho vyprázdňovacia
+  fáza, nižšie), `variantVisibility` 0 okrem PRESNE JEDNEJ s 1 — všetky skryté =
   stránka vráti HTTP 404. Ktorá ostane viditeľná (`pickVisibleSaleEndedVariant`):
   tá viditeľná DNES (`variant.variant_visibility` z posledného exportu nie je
   "0", prázdne = viditeľná); keď je dnes viditeľných viac, prvá z nich v
@@ -459,24 +472,33 @@ paths:
   `stateSyncedAt` sa označí po skupinách hneď po jej potvrdenom úspechu.
   Mäkké zlyhanie skupiny (`{ok:false}`) ju neoznačí a pokračuje sa ďalšou
   (otrávená skupina neblokuje ostatné, issue 465); tvrdé (výnimka — login,
-  blok Shoptetu) beh zastaví. **„Už sa nebude predávať" ide v TROCH FÁZACH:**
-  najprv riadky, ktoré ostávajú viditeľné (`variantVisibility` 1 + text,
-  zásoba, prípadne `productVisibility`), AŽ po ich potvrdenom úspechu riadky
-  so `variantVisibility` 0 — produkt nikdy neostane bez viditeľnej veľkosti
-  (HTTP 404) — a nakoniec vyprázdnenie `availabilityInStock`. Produkt so
-  zlyhanou fázou sa do ďalšej nepošle; `stateSyncedAt` dostane až po úspechu
-  VŠETKÝCH svojich fáz (opakovaný beh je idempotentný).
+  blok Shoptetu) beh zastaví. **Fázy:** najprv riadky, ktoré ostávajú
+  viditeľné (vypredané; pri „Už sa nebude predávať" `variantVisibility` 1 +
+  text, zásoba, prípadne `productVisibility`), AŽ po ich potvrdenom úspechu
+  riadky so `variantVisibility` 0 — produkt nikdy neostane bez viditeľnej
+  veľkosti (HTTP 404) — a nakoniec vyprázdňovacie fázy: `availabilityInStock`
+  (ukončené riadky s neprázdnym textom, vypredané riadky s presne „Skladom" /
+  „Momentálne vypredané"), potom `availabilityOutOfStock` (vypredané riadky s
+  presne týmito textami); fáza bez riadkov sa vynechá. Produkt so zlyhanou
+  fázou sa do ďalšej nepošle; `stateSyncedAt` dostane až po úspechu VŠETKÝCH
+  svojich fáz (opakovaný beh je idempotentný).
 - **Vyprázdnenie poľa dostupnosti ide IBA samostatným importom
-  `code;availabilityInStock` s voľbou „aplikovať prázdne hodnoty"
-  (`applyEmptyValues`, rozhodnutie majiteľa 5. 12. 2026).** Shoptet prázdnu
+  `code;<jedno pole dostupnosti>` s voľbou „aplikovať prázdne hodnoty"
+  (`applyEmptyValues`, rozhodnutie majiteľa 5. a 7. 12. 2026).** Shoptet prázdnu
   bunku pri importe s `applyEmptyValues` 0 ignoruje; s `applyEmptyValues` 1 vymaže KAŽDÉ pole,
   ktorého bunka je v súbore prázdna (overené naživo 5. 12. 2026 na skúšobnom
   produkte: s CSV iba `code;availabilityInStock` sa zmenil iba tento stĺpec).
-  Preto: `buildClearInStockCsv` pustí IBA hlavičku `code;availabilityInStock`
-  a IBA prázdne hodnoty (iný tvar vyhodí); tretia fáza ho posiela LEN pre
-  varianty, ktorých uložený `variant.availability_in_stock_text` nie je
-  prázdny (keď taký niet, fáza sa vynechá). Kým fáza neprejde, zákazník aj
-  tak vidí „Predaj skončil" (zásoba 0 → `availabilityOutOfStock`).
+  Preto: `buildClearAvailabilityCsv(column, rows)` pustí IBA hlavičku
+  `code;availabilityInStock` alebo `code;availabilityOutOfStock` (podľa
+  parametra) a IBA prázdne hodnoty (iný stĺpec, druhý stĺpec dostupnosti aj
+  neprázdna hodnota vyhodí); dve polia = dva samostatné importy. Posiela sa
+  LEN pre riadky, ktoré appka práve zapisuje, podľa uložených textov z
+  posledného importu (`availabilityTextCleanup`); pole bez riadkov sa
+  vynechá. Volajú ho stavový zápis (vyprázdňovacie fázy, vyššie) a restock
+  (po potvrdenom hlavnom importe, `restock/run.ts`; zlyhanie vyprázdnenia
+  zapnutie NEZRUŠÍ — vráti sa ako `warnings` vo výsledku behu). Kým
+  vyprázdnenie neprejde, zákazník vidí ten istý text (starý výslovný text je
+  rovnaký ako predvolený; pri ukončení zásoba 0 → „Predaj skončil").
   `runShoptetImport` má `applyEmptyValues` (predvolene `false`):
   `ensureSafeSettings` voľbu vo formulári nastaví presne podľa neho a PRED
   odoslaním ju overí read-back (fail-closed). Pri `true` bez voľby vo

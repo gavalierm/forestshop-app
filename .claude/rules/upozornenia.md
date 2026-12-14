@@ -438,3 +438,9 @@ paths:
   medzi otvorené" (`returnUpozornenieToOpen`) značku späť NEnastaví — kým ju
   ďalší pokles zásoby neoznačí znova, restock veľkosť smie zapnúť. Štítky vo webe na všetkých štyroch miestach naraz
   (`TYPE_LABELS` Card aj ResolvedList, `LINK_LABELS`, `upozorneniaApi.ts` Zod enum).
+- **Iný ručný text dostupnosti (napr. „Do 3 dní") kartu NEzakladá
+  (rozhodnutie majiteľa 7. 12. 2026).** Restock aj stavový zápis z Párovania
+  ho nemenia, ohlásia ho v logu a v `job_run.detail`
+  (`customAvailabilityTextCodes`); zlyhané vyprázdnenie starého textu
+  Skladom / Momentálne vypredané pri restocku je len varovanie vo výsledku
+  behu (`warnings`), tiež bez karty.

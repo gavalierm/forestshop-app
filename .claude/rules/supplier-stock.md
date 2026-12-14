@@ -38,9 +38,18 @@ paths:
   interpretáciou textu. Kotva `state='sellable'` dáva ochrany zadarmo:
   jednotlivo vypnutá predobjednávková veľkosť je už `discontinued` (`availability.ts`
   kontroluje vypnutie PRED textom) a `detailOnly` predobjednávku vylúči existujúci
-  `product_visibility='visible'` filter — netreba nič duplikovať. Idempotencia
-  platí rovnako ako pri vypredaných: po prepnutí na „Skladom" je text „Skladom"
-  → LIKE nesedí → variant prestane byť kandidátom. **Feed-guard (issue 226) sa
+  `product_visibility='visible'` filter — netreba nič duplikovať. **Idempotencia
+  predobjednávky:** predtým restock prepísal text na „Skladom" → LIKE prestal
+  sedieť. Od rozhodnutia majiteľa 7. 12. 2026 je „predáva sa" zásoba 999999 a
+  PRÁZDNE polia, preto restock pri kandidátovi s `reason` "preorder" po
+  potvrdenom zápise zásoby VYPRÁZDNI každé pole s predobjednávkovým textom
+  (`PREORDER_MARKERS`, `availabilityInStock` aj `availabilityOutOfStock`) tým
+  istým vyprázdňovacím importom ako starý Skladom / Momentálne vypredané
+  (`restockTextCleanup` v `restock/run.ts`). Predobjednávka teda nie je „iný
+  ručný text" (ten ostáva a len sa ohlási). Ďalší katalógový import prečíta
+  prázdne pole → predvolený text → LIKE nesedí → kandidátom prestane byť. Keď
+  vyprázdnenie zlyhá, je to varovanie vo výsledku behu a variant ostáva
+  kandidátom, takže ďalší beh vyprázdnenie zopakuje (idempotentné). **Feed-guard (issue 226) sa
   na predobjednávku NEAPLIKUJE** (na rozdiel od vypredanej vetvy, kde feed
   „in stock" je rozpor s naším `out_of_stock`): predobjednávka je `sellable`,
   takže feed „in stock" je ZHODA (`compareStateToFeed`), nie rozpor — vylúčiť na
@@ -90,12 +99,24 @@ paths:
   výskyt takého prvku v dokumente patrí hlavnému produktu — rovnaká trieda sa
   môže opakovať aj pri súvisiacich produktoch nižšie na stránke.
 - **Od 3. 12. 2026 (obchod riadený zásobou) zapisuje restock kanonický riadok
-  „predáva sa": `code;pairCode;stock;availabilityInStock;availabilityOutOfStock`
-  = `999999;Skladom;Momentálne vypredané`** (`availabilityWrite("selling")` zo
-  `shop-availability/states.ts`, `buildRestockCsv`). Bez zásoby > 0 sa
-  produkt kúpiť nedá; text pri nule prepne Shoptet sám. `productVisibility`
-  sa NEZAPISUJE (kandidát je vždy `visible`, stĺpec bol len potvrdením stavu)
-  ani nič iné. Ďalší import variant prečíta ako `sellable` (round-trip test v
+  „predáva sa": IBA `code;pairCode;stock` = `999999`** (`availabilityWrite("selling")`
+  zo `shop-availability/states.ts`, `buildRestockCsv`). Bez zásoby > 0 sa
+  produkt kúpiť nedá. **Texty dostupnosti sa nezapisujú (rozhodnutie majiteľa
+  7. 12. 2026):** obchod má predvolené texty v globálnom nastavení a výslovný
+  text v poli riadka ho prepisuje — appka „Skladom" ani „Momentálne vypredané"
+  nikdy nezapíše. Po POTVRDENOM hlavnom importe (a zázname `restock_event` +
+  `variants.stock`) vyprázdni starý výslovný text PRESNE „Skladom" /
+  „Momentálne vypredané" v poliach zapnutých riadkov samostatnými importmi
+  `code;availabilityInStock` a `code;availabilityOutOfStock` s
+  `applyEmptyValues` 1 (`buildClearAvailabilityCsv`, rozhodnutie per riadok
+  `availabilityTextCleanup` nad uloženými textami; pri predobjednávkovom
+  kandidátovi aj pole s predobjednávkovým textom, bod o predobjednávke vyššie);
+  pole bez riadkov sa vynechá. Zlyhanie vyprázdnenia (mäkké aj výnimka) zapnutie NEZRUŠÍ —
+  zaloguje sa a vráti ako `warnings` vo výsledku behu (`job_run.detail`);
+  po výnimke sa ďalšie pole neskúša. Iný ručný text (napr. „Do 3 dní") ostáva,
+  neblokuje zapnutie a ohlási sa (log + `customAvailabilityTextCodes`).
+  `productVisibility` sa NEZAPISUJE (kandidát je vždy `visible`, stĺpec bol
+  len potvrdením stavu) ani nič iné. Ďalší import variant prečíta ako `sellable` (round-trip test v
   `states.test.ts`), takže prestane byť kandidátom. Ukončený riadok (od
   rozhodnutia majiteľa 5. 12. 2026 zásoba 0, `availabilityInStock` prázdne,
   `availabilityOutOfStock` „Predaj skončil"; starý tvar s oboma textami tiež)
