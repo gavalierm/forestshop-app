@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { odskrtniDodavatela } from "./helpers-orders.js";
 
 const E2E_HESLO = "e2e-test-heslo"; // účet existuje len v testovacej databáze
 // Vlastný, IZOLOVANÝ účet (`scripts/e2e-setup.ts`'s komentár vysvetľuje dôvod
@@ -8,7 +9,7 @@ const E2E_SKRYTY_EDITOR_EMAIL = "e2e-skryty-editor@forestshop.sk";
 // issue 149: riadok s otvorenou (neuloženou) úpravou odkazu na dodávateľa
 // nesmie zmiznúť pri zapnutom "skryť vybavené", aj keď je riadok už
 // vybavený — kým sa úprava nezavrie. Používa DODAVATEL-TEST-1's jediný
-// riadok ("4859/46", stav "caka_sa" = už vybavený, `scripts/e2e-setup.ts`).
+// riadok ("4859/46", odškrtnutý cez `odskrtniDodavatela`).
 // Test len OTVÁRA/ZAVIERA edit panel, nikdy neukladá (žiadny klik na 💾) —
 // nemení žiadnu zdieľanú fixtúrovú hodnotu (vrátane hardcodovaného
 // `supplierUrl`, ktorý `orders.spec.ts`'s mailový/odkazový test overuje),
@@ -24,6 +25,7 @@ test("riadok s otvoreným editorom odkazu na dodávateľa ostáva viditeľný pr
     chyby.push(e.message);
   });
 
+  await odskrtniDodavatela(page, "DODAVATEL-TEST-1");
   await page.goto("/?tab=orders");
   await page.getByLabel("E-mail").fill(E2E_SKRYTY_EDITOR_EMAIL);
   await page.getByLabel("Heslo").fill(E2E_HESLO);
@@ -39,7 +41,7 @@ test("riadok s otvoreným editorom odkazu na dodávateľa ostáva viditeľný pr
   const editRiadok = riadok.locator("xpath=./following-sibling::tr[1]");
 
   // Bez otvoreného editora "skryť vybavené" skryje CELÚ skupinu (jediný
-  // riadok je vybavený, "caka_sa") — presne existujúce správanie z issue 61.
+  // riadok je odškrtnutý) — presne existujúce správanie z issue 61.
   const toggle = page.getByTestId("orders-hide-resolved-toggle");
   await toggle.click();
   await expect(skupina).not.toBeVisible();

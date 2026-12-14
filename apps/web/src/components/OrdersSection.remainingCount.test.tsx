@@ -9,14 +9,14 @@ import { OrdersSection } from "./OrdersSection.js";
 // `App.tsx`/`Sidebar.tsx`, tu ho nahrádza tenký testovací "harness", ktorý
 // prečítanú hodnotu vypíše do DOM-u, aby sa dala assertovať).
 
-const { fetchOpenOrders, updateOrderLineState } = vi.hoisted(() => ({
+const { fetchOpenOrders, updateOrderLineOrdered } = vi.hoisted(() => ({
   fetchOpenOrders: vi.fn(),
-  updateOrderLineState: vi.fn(),
+  updateOrderLineOrdered: vi.fn(),
 }));
 
 vi.mock("../ordersApi.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../ordersApi.js")>();
-  return { ...actual, fetchOpenOrders, updateOrderLineState };
+  return { ...actual, fetchOpenOrders, updateOrderLineOrdered };
 });
 
 function Harness(): JSX.Element {
@@ -80,18 +80,16 @@ it("po načítaní publikuje počet nevybavených riadkov (nie celkový počet)"
   });
 });
 
-it("po zmene stavu posledného nevybaveného riadku odznak klesne na 0, bez nového refetchu", async () => {
+it("po odškrtnutí posledného nevybaveného riadku odznak klesne na 0, bez nového refetchu", async () => {
   fetchOpenOrders.mockResolvedValue([{ supplier: "Dodávateľ Alfa", lines: [LINE_NEVYBAVENY, LINE_VYBAVENY], email: null }]);
-  updateOrderLineState.mockResolvedValue(undefined);
+  updateOrderLineOrdered.mockResolvedValue(undefined);
 
   render(<Harness />);
   await waitFor(() => {
     expect(screen.getByTestId("remaining-count").textContent).toBe("1");
   });
 
-  // issue 161: `<select>` nahradili 4 tlačidlá.
-  await screen.findByTestId(`state-select-${LINE_NEVYBAVENY.lineId}`);
-  fireEvent.click(screen.getByTestId(`state-btn-skladom-${LINE_NEVYBAVENY.lineId}`));
+  fireEvent.click(await screen.findByTestId(`ordered-checkbox-${LINE_NEVYBAVENY.lineId}`));
 
   await waitFor(() => {
     expect(screen.getByTestId("remaining-count").textContent).toBe("0");

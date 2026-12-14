@@ -86,7 +86,7 @@ it("skupina, kde sú všetky riadky vybavené, nesie hlavičku s 'done'", () => 
   const group: SupplierOpenOrders = {
     supplier: "Dodávateľ Hotový",
     email: null,
-    lines: [makeLine({ lineId: "d1", state: "skladom" })],
+    lines: [makeLine({ lineId: "d1", state: "skladom", ordered: true })],
   };
   renderPanel(group, null);
 
@@ -99,7 +99,7 @@ it("skupina, ktorá je PRÁVE TERAZ vybraný filter, nesie hlavičku s 'active' 
   const group: SupplierOpenOrders = {
     supplier: "Dodávateľ Hotový",
     email: null,
-    lines: [makeLine({ lineId: "d2", state: "skladom" })],
+    lines: [makeLine({ lineId: "d2", state: "skladom", ordered: true })],
   };
   renderPanel(group, "Dodávateľ Hotový");
 

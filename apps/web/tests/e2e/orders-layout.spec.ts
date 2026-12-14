@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { odskrtniDodavatela } from "./helpers-orders.js";
 
 const E2E_HESLO = "e2e-test-heslo"; // účet existuje len v testovacej databáze
 
@@ -310,7 +311,7 @@ test("STAV je celý čitateľný a POZNÁMKY pole je dosť široké na všetkýc
 // oboje). Test beží pod TÝM ISTÝM `e2e-rozlozenie@forestshop.sk` účtom ako
 // test vyššie v tomto súbore (dáta objednávok sú GLOBÁLNE, nie per-účet,
 // `.claude/rules/testing.md`) — DODAVATEL-TEST-1 (`orders.spec.ts`'s
-// komentár: 1 riadok v stave "caka_sa", teda `isLineResolved` vybavený) a
+// komentár: 1 riadok, odškrtnutý cez `odskrtniDodavatela`, teda vybavený) a
 // DODAVATEL-TEST-2 (2 riadky v predvolenom "objednane", nevybavené) sú OBE
 // existujúce fixtúrové skupiny — žiadna mutácia dát, žiadne riziko kolízie
 // so súbežne bežiacimi spec súbormi.
@@ -325,6 +326,7 @@ test("filtračné čipy dodávateľov a hlavička skupiny sú zelené/červené/
     chyby.push(e.message);
   });
 
+  await odskrtniDodavatela(page, "DODAVATEL-TEST-1");
   await page.goto("/?tab=orders");
   await page.getByLabel("E-mail").fill(E2E_ROZLOZENIE_EMAIL);
   await page.getByLabel("Heslo").fill(E2E_HESLO);

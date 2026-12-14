@@ -94,9 +94,25 @@ it("klik na 'Všetci' zavolá onSelectSupplier s null", () => {
   expect(onSelectSupplier).toHaveBeenCalledWith(null);
 });
 
+it("issue 614: dodávateľ s neodškrtnutým riadkom nie je 'done', nech má riadok akýkoľvek stav", () => {
+  render(
+    <OrdersToolbar
+      suppliers={[
+        { supplier: "ROY", email: null, lines: [makeLine({ lineId: "r1", state: "nedostupne" }), makeLine({ lineId: "r2", state: "skladom", ordered: true })] },
+      ]}
+      selectedSupplier={null}
+      onSelectSupplier={() => {}}
+      hideResolved={false}
+      onToggleHideResolved={() => {}}
+    />,
+  );
+  expect(screen.getByTestId("supplier-chip-ROY").className).not.toContain("done");
+  expect(screen.getByTestId("orders-summary").textContent).toContain("Ostáva vybaviť 1 z 2");
+});
+
 it("vybraný chip nesie triedu 'active', dodávateľ bez nevybavených riadkov triedu 'done'", () => {
   const doneSupplier: readonly SupplierOpenOrders[] = [
-    { supplier: "Hotový", email: null, lines: [makeLine({ lineId: "h1", state: "skladom" })] },
+    { supplier: "Hotový", email: null, lines: [makeLine({ lineId: "h1", state: "skladom", ordered: true })] },
   ];
   render(
     <OrdersToolbar
@@ -121,7 +137,7 @@ it("vybraný chip nesie triedu 'active', dodávateľ bez nevybavených riadkov t
 // neutrálna alebo (keď je vybraný) rovnaká `active` oranžová ako každý iný čip.
 it("čip 'Všetci' nesie triedu 'chip-all' a NIKDY 'done', aj keď sú všetky riadky vybavené", () => {
   const vsetkoHotove: readonly SupplierOpenOrders[] = [
-    { supplier: "Dodávateľ Hotový", email: null, lines: [makeLine({ lineId: "h1", state: "skladom" })] },
+    { supplier: "Dodávateľ Hotový", email: null, lines: [makeLine({ lineId: "h1", state: "skladom", ordered: true })] },
   ];
   render(
     <OrdersToolbar
@@ -152,7 +168,7 @@ it("súhrn počíta 'Všetci' cez všetky riadky a mení sa podľa vybraného do
       onToggleHideResolved={() => {}}
     />,
   );
-  expect(screen.getByTestId("orders-summary").textContent).toBe("Ostáva vybaviť 1 z 2 · Čaká sa 1");
+  expect(screen.getByTestId("orders-summary").textContent).toBe("Ostáva vybaviť 2 z 2 · Čaká sa 1");
 
   rerender(
     <OrdersToolbar
@@ -163,7 +179,7 @@ it("súhrn počíta 'Všetci' cez všetky riadky a mení sa podľa vybraného do
       onToggleHideResolved={() => {}}
     />,
   );
-  expect(screen.getByTestId("orders-summary").textContent).toBe("Dodávateľ Beta: ostáva vybaviť 0 z 1 · Čaká sa 1");
+  expect(screen.getByTestId("orders-summary").textContent).toBe("Dodávateľ Beta: ostáva vybaviť 1 z 1 · Čaká sa 1");
 });
 
 it("prepínač 'skryť vybavené' zobrazí správny text podľa stavu a klik zavolá callback", () => {

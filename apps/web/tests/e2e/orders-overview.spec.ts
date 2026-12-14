@@ -66,11 +66,8 @@ test("blok 'Prehľad e-shopu' + 'Súhrn o objednávaní' sa zobrazí a čísla z
     fetch("/api/orders/open").then((r) => r.json() as Promise<{ suppliers: readonly RawSupplierGroup[] }>),
   );
   const allLines = suppliers.flatMap((g) => g.lines);
-  // issue 579: kanonický predikát `isLineResolved` (`apps/web/src/ordersSummary.ts`) —
-  // NULL (neoznačený) aj „objednane" („Nemáme") = NEVYBAVENÉ (na objednanie);
-  // vybavený = odškrtnutý ALEBO stav postúpil ZA „Nemáme".
-  const isResolved = (l: RawOrderLine): boolean => l.ordered || (l.state !== null && l.state !== "objednane");
-  const nevybavene = allLines.filter((l) => !isResolved(l));
+  // issue 614: vybavený = odškrtnutý (`isLineResolved`, `ordersSummary.ts`).
+  const nevybavene = allLines.filter((l) => !l.ordered);
   // issue 260: "Položiek na objednanie"/"Už objednané" sčítavajú MNOŽSTVÁ
   // (`summarizeOrderLines`), nie počet riadkov — `ocakavaneAffected` ostáva
   // počtom RIADKOV/objednávok (`countAffectedOrders`), tá funkcia sa
