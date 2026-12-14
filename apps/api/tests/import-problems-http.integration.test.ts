@@ -62,7 +62,7 @@ it("posledné úspešné načítanie objednávok staršie než hodina je problé
   await ordersRun(5, "failure");
   const found = await problems();
   expect(found).toHaveLength(1);
-  expect(found[0]?.title).toContain("Objednávky zo Shoptetu sa nenačítavajú");
+  expect(found[0]?.title).toContain("Automatické načítavanie objednávok stojí");
 
   await ordersRun(10, "success");
   expect(await problems()).toEqual([]);

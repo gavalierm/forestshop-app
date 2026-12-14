@@ -31,7 +31,7 @@ test("červený pruh svieti na každej obrazovke a po náprave zmizne, konzola j
   await page.getByRole("button", { name: "Prihlásiť sa" }).click();
 
   const banner = page.getByTestId("import-problems");
-  await expect(banner).toContainText("Objednávky zo Shoptetu sa nenačítavajú");
+  await expect(banner).toContainText("Automatické načítavanie objednávok stojí");
   await expect(banner).toBeInViewport();
   await expect(banner).toHaveCSS("background-color", "rgb(179, 38, 30)");
 

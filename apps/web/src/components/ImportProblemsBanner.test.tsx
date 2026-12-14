@@ -14,11 +14,12 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+const onSessionExpired = vi.fn();
 const flush = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 it("bez problému nevykreslí nič, po minúte problém ukáže a po odstránení zmizne", async () => {
   fetchImportProblems.mockResolvedValueOnce([]);
-  render(<ImportProblemsBanner />);
+  render(<ImportProblemsBanner onSessionExpired={onSessionExpired} />);
   await flush();
   expect(screen.queryByTestId("import-problems")).toBeNull();
 
@@ -36,9 +37,30 @@ it("bez problému nevykreslí nič, po minúte problém ukáže a po odstránen�
 
 it("výpadok siete nezhasne už zobrazený problém", async () => {
   fetchImportProblems.mockResolvedValueOnce([{ title: "Chyba importu", details: "" }]);
-  render(<ImportProblemsBanner />);
+  render(<ImportProblemsBanner onSessionExpired={onSessionExpired} />);
   await flush();
   fetchImportProblems.mockRejectedValueOnce(new Error("network"));
   await flush(60_000);
   expect(screen.getByTestId("import-problems").textContent).toContain("Chyba importu");
+});
+
+it("tri neúspešné kontroly po sebe rozsvietia pruh, že server neodpovedá; úspešná ho zhasne", async () => {
+  fetchImportProblems.mockRejectedValue(new Error("network"));
+  render(<ImportProblemsBanner onSessionExpired={onSessionExpired} />);
+  await flush();
+  await flush(60_000);
+  expect(screen.queryByTestId("import-problems")).toBeNull();
+  await flush(60_000);
+  expect(screen.getByTestId("import-problems").textContent).toContain("Server appky neodpovedá");
+
+  fetchImportProblems.mockResolvedValue([]);
+  await flush(60_000);
+  expect(screen.queryByTestId("import-problems")).toBeNull();
+});
+
+it("vypršané prihlásenie (null) odovzdá appke, aby ukázala prihlásenie", async () => {
+  fetchImportProblems.mockResolvedValueOnce(null);
+  render(<ImportProblemsBanner onSessionExpired={onSessionExpired} />);
+  await flush();
+  expect(onSessionExpired).toHaveBeenCalledTimes(1);
 });
