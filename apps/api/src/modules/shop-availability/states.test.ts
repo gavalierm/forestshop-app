@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { deriveVariantState } from "../catalog/availability.js";
 import {
-  assertValidAvailabilityName,
+  assertWritableAvailabilityText,
+  availabilityTextCleanup,
   availabilityWrite,
   pickVisibleSaleEndedVariant,
   type ShopWriteState,
@@ -9,8 +10,10 @@ import {
 
 // Round-trip: čo appka zapíše, musí pri ďalšom katalógovom importe prečítať
 // ako ten istý stav. Riadok exportu sa skladá presne z toho, čo zápis
-// nastavuje (zásoba + texty; pri „predaj skončil" je `availabilityInStock`
-// po tretej fáze prázdne), viditeľnosť variantu podľa toho, ako ju zapisuje
+// nastavuje (zásoba; pri „predaj skončil" aj `availabilityOutOfStock`), a
+// polia, ktoré zápis nenesie, sú prázdne (rozhodnutie majiteľa 7. 12. 2026:
+// prázdne pole = predvolený text obchodu; starý výslovný text vyprázdni
+// vyprázdňovací import), viditeľnosť variantu podľa toho, ako ju zapisuje
 // stavový zápis z Párovania (ukončená veľkosť 0, jediná viditeľná 1).
 describe("round-trip zápis → import", () => {
   const cases: readonly [ShopWriteState, string, string, string][] = [
@@ -28,19 +31,21 @@ describe("round-trip zápis → import", () => {
     expect(
       deriveVariantState({
         stock: write.stock,
-        inStockText: write.availabilityInStock,
-        outOfStockText: write.availabilityOutOfStock,
+        inStockText: "",
+        outOfStockText: write.availabilityOutOfStock ?? "",
         productVisibility,
         variantVisibility,
       }),
     ).toBe(expected);
   });
 
-  it("zapisuje presne kanonické hodnoty", () => {
-    expect(availabilityWrite("selling")).toEqual({ stock: 999999, availabilityInStock: "Skladom", availabilityOutOfStock: "Momentálne vypredané" });
-    expect(availabilityWrite("sold_out")).toEqual({ stock: 0, availabilityInStock: "Skladom", availabilityOutOfStock: "Momentálne vypredané" });
-    // Rozhodnutie majiteľa 5. 12. 2026: availabilityInStock PRÁZDNE (nie „Predaj skončil").
-    expect(availabilityWrite("sale_ended")).toEqual({ stock: 0, availabilityInStock: "", availabilityOutOfStock: "Predaj skončil" });
+  // Rozhodnutie majiteľa 7. 12. 2026: predáva sa a vypredané nesú IBA zásobu
+  // (texty dá obchod z globálneho nastavenia), jediný zapisovaný text je
+  // „Predaj skončil" (availabilityInStock vyprázdni vyprázdňovací import).
+  it("zapisuje presne kanonické hodnoty — bez textov Skladom a Momentálne vypredané", () => {
+    expect(availabilityWrite("selling")).toEqual({ stock: 999999 });
+    expect(availabilityWrite("sold_out")).toEqual({ stock: 0 });
+    expect(availabilityWrite("sale_ended")).toEqual({ stock: 0, availabilityOutOfStock: "Predaj skončil" });
   });
 
   // Keď tretia fáza (vyprázdnenie) ešte neprešla, v Shoptete ostáva starý
@@ -52,17 +57,83 @@ describe("round-trip zápis → import", () => {
   });
 });
 
-describe("assertValidAvailabilityName — poistka proti založeniu novej dostupnosti", () => {
-  it.each(["Skladom", "Momentálne vypredané", "Predaj skončil"])("prepustí platný názov „%s“", (name) => {
+describe("assertWritableAvailabilityText — poistka pred zápisom textu dostupnosti", () => {
+  it("prepustí jediný zapisovaný text „Predaj skončil“", () => {
     expect(() => {
-      assertValidAvailabilityName(name);
+      assertWritableAvailabilityText("Predaj skončil");
     }).not.toThrow();
   });
 
+  // Shoptet by neznámy názov založil ako novú dostupnosť.
   it.each(["Vypredané", "Predaj výrobku skončil", "skladom", "Skladom ", ""])("odmietne neplatný názov „%s“", (name) => {
     expect(() => {
-      assertValidAvailabilityName(name);
+      assertWritableAvailabilityText(name);
     }).toThrow(/Neplatný názov dostupnosti/);
+  });
+
+  // Rozhodnutie majiteľa 7. 12. 2026: výslovný text by prepísal globálne nastavenie obchodu.
+  it.each(["Skladom", "Momentálne vypredané"])("odmietne predvolený text obchodu „%s“", (name) => {
+    expect(() => {
+      assertWritableAvailabilityText(name);
+    }).toThrow(/predvolený text/);
+  });
+});
+
+// Rozhodnutie majiteľa 7. 12. 2026: výslovný „Skladom" / „Momentálne
+// vypredané" je starý tvar zápisu appky a pri zápise riadka sa vyprázdni;
+// iný ručný text ostáva a ohlási sa; pri „predaj skončil" sa availabilityInStock
+// vyprázdni s AKÝMKOĽVEK textom.
+describe("availabilityTextCleanup — ktoré polia vyprázdniť, ktorý ručný text ohlásiť", () => {
+  const texts = (availabilityInStockText: string, availabilityOutOfStockText: string): { availabilityInStockText: string; availabilityOutOfStockText: string } => ({
+    availabilityInStockText,
+    availabilityOutOfStockText,
+  });
+
+  it.each(["selling", "sold_out"] as const)("%s: starý tvar Skladom / Momentálne vypredané → vyprázdniť obe polia", (state) => {
+    expect(availabilityTextCleanup(state, texts("Skladom", "Momentálne vypredané"))).toEqual({
+      clear: ["availabilityInStock", "availabilityOutOfStock"],
+      custom: [],
+    });
+  });
+
+  it.each(["selling", "sold_out"] as const)("%s: text v opačnom poli (Momentálne vypredané v availabilityInStock, Skladom v availabilityOutOfStock) → tiež vyprázdniť", (state) => {
+    expect(availabilityTextCleanup(state, texts("Momentálne vypredané", "Skladom"))).toEqual({
+      clear: ["availabilityInStock", "availabilityOutOfStock"],
+      custom: [],
+    });
+  });
+
+  it.each(["selling", "sold_out"] as const)("%s: prázdne polia → nič", (state) => {
+    expect(availabilityTextCleanup(state, texts("", ""))).toEqual({ clear: [], custom: [] });
+  });
+
+  it.each(["selling", "sold_out"] as const)("%s: iný ručný text ostáva a ohlási sa, starý tvar v druhom poli sa vyprázdni", (state) => {
+    expect(availabilityTextCleanup(state, texts("Skladom", "Do 3 dní"))).toEqual({
+      clear: ["availabilityInStock"],
+      custom: ["availabilityOutOfStock"],
+    });
+    expect(availabilityTextCleanup(state, texts("Do 3 dní", ""))).toEqual({ clear: [], custom: ["availabilityInStock"] });
+  });
+
+  it.each(["selling", "sold_out"] as const)("%s: presná zhoda — „Skladom “ s medzerou ani „skladom“ nie sú starý tvar", (state) => {
+    expect(availabilityTextCleanup(state, texts("Skladom ", "momentálne vypredané"))).toEqual({
+      clear: [],
+      custom: ["availabilityInStock", "availabilityOutOfStock"],
+    });
+  });
+
+  it("sold_out: „Predaj skončil“ sa nevyprázdni (ukončenú veľkosť stavový zápis vynechá), ohlási sa", () => {
+    expect(availabilityTextCleanup("sold_out", texts("Predaj skončil", "Momentálne vypredané"))).toEqual({
+      clear: ["availabilityOutOfStock"],
+      custom: ["availabilityInStock"],
+    });
+  });
+
+  it("sale_ended: availabilityInStock s AKÝMKOĽVEK textom sa vyprázdni, availabilityOutOfStock zapíše hlavný import", () => {
+    for (const inStock of ["Skladom", "Momentálne vypredané", "Predaj skončil", "Do 3 dní"]) {
+      expect(availabilityTextCleanup("sale_ended", texts(inStock, "Do 3 dní"))).toEqual({ clear: ["availabilityInStock"], custom: [] });
+    }
+    expect(availabilityTextCleanup("sale_ended", texts("", "Momentálne vypredané"))).toEqual({ clear: [], custom: [] });
   });
 });
 

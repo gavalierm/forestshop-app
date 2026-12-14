@@ -104,6 +104,8 @@ export async function insertTestVariantForProduct(
     readonly variantVisibility?: string;
     readonly exportRow?: number | null;
     readonly availabilityInStockText?: string;
+    // Vyprázdnenie starého výslovného textu (rozhodnutie majiteľa 7. 12. 2026).
+    readonly availabilityOutOfStockText?: string;
   } = {},
 ): Promise<void> {
   const snapshotId = await insertTestSnapshot(db);
@@ -142,7 +144,7 @@ export async function insertTestVariantForProduct(
     includingVat: null,
     stock: 5,
     availabilityInStockText: options.availabilityInStockText ?? "Skladom",
-    availabilityOutOfStockText: "Není skladem",
+    availabilityOutOfStockText: options.availabilityOutOfStockText ?? "Není skladem",
     availabilityText: "Skladom",
     productVisibility: options.productVisibility ?? "visible",
     variantVisibility: options.variantVisibility ?? "",

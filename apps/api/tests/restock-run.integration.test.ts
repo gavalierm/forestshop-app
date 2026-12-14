@@ -285,18 +285,25 @@ describe("prepínanie Vypredané → Skladom", () => {
 
   // Obchod riadený zásobou (3. 12. 2026): kanonický riadok „predáva sa" a nič
   // iné — žiadne productVisibility (automatika vyberá len `visible`).
-  it("zapíše zásobu 999999 a texty Skladom / Momentálne vypredané, nič iné", async () => {
+  // Rozhodnutie majiteľa 7. 12. 2026: hlavný import nesie IBA zásobu, texty dá
+  // obchod z globálneho nastavenia; starý výslovný „Skladom" vyprázdni
+  // samostatný import s applyEmptyValues 1 až PO hlavnom.
+  it("zapíše IBA zásobu 999999 (žiadne texty), starý výslovný Skladom vyprázdni samostatným importom", async () => {
     await seedSupplierStock();
-    await seedVariant("A9");
-    const uploads: string[] = [];
-    const capturingImport = vi.fn((input: { readonly csv: Buffer }) => {
-      uploads.push(input.csv.toString("utf8").replace(/^\uFEFF/, ""));
+    await seedVariant("A9", { availabilityOutOfStockText: "" });
+    const uploads: { readonly csv: string; readonly applyEmptyValues: boolean | undefined }[] = [];
+    const capturingImport = vi.fn((input: { readonly csv: Buffer; readonly applyEmptyValues?: boolean }) => {
+      uploads.push({ csv: input.csv.toString("utf8").replace(/^\uFEFF/, ""), applyEmptyValues: input.applyEmptyValues });
       return Promise.resolve({ ok: true as const, processed: 1, updated: 1, failed: 0, errorDetail: null, rawResultText: "OK" });
     });
 
-    await runRestock({ db, now: NOW, config: CONFIG, importToShoptet: capturingImport });
+    const result = await runRestock({ db, now: NOW, config: CONFIG, importToShoptet: capturingImport });
 
-    expect(uploads).toEqual(["code;pairCode;stock;availabilityInStock;availabilityOutOfStock\r\nA9;;999999;Skladom;Momentálne vypredané\r\n"]);
+    expect(uploads).toEqual([
+      { csv: "code;pairCode;stock\r\nA9;;999999\r\n", applyEmptyValues: false },
+      { csv: "code;availabilityInStock\r\nA9;\r\n", applyEmptyValues: true },
+    ]);
+    expect(result).toEqual({ status: "ok", switched: 1, overLimit: 0, codes: ["A9"], customAvailabilityTextCodes: [], warnings: [] });
     // Zásoba aj v našej DB (stav ostáva na importe) — ďalší import tak zachytí
     // pokles, ak niekto veľkosť hneď ručne vypne.
     const [row] = await db.select({ stock: variants.stock, state: variants.state }).from(variants).where(eq(variants.code, "A9"));

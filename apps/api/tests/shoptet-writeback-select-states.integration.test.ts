@@ -7,9 +7,10 @@ import { insertTestSnapshot } from "./helpers/catalog.js";
 import { withCleanDb } from "./helpers/db.js";
 import { insertTestVariantForProduct } from "./helpers/orders.js";
 
-const SOLD_OUT = { stock: 0, availabilityInStock: "Skladom", availabilityOutOfStock: "Momentálne vypredané" };
+// Rozhodnutie majiteľa 7. 12. 2026: vypredané nesie IBA zásobu (text prepne Shoptet sám).
+const SOLD_OUT = { stock: 0 };
 // Rozhodnutie majiteľa 5. 12. 2026: availabilityInStock prázdne = v stavovom riadku sa neposiela.
-const SALE_ENDED = { stock: 0, availabilityInStock: "", availabilityOutOfStock: "Predaj skončil" };
+const SALE_ENDED = { stock: 0, availabilityOutOfStock: "Predaj skončil" };
 
 // issue 387 E7: mirror `shoptet-writeback-select.integration.test.ts` (issue
 // 122's `selectChangedSupplierLinks`), teraz nad `pairing_decision`'s
@@ -106,7 +107,7 @@ describe("selectChangedStateDecisions", () => {
     expect(result.rows.map((r) => r.code)).toEqual(["PK"]);
     expect(result.productKeys).toEqual(["PK"]);
     expect(result.noopProductKeys).toEqual([]);
-    expect(result.clearInStockRows.map((r) => r.code)).toEqual(["PK"]);
+    expect(result.clearRows.map((r) => [r.field, r.code])).toEqual([["availabilityInStock", "PK"]]);
   });
 
   // Rozhodnutie majiteľa 5. 12. 2026: všetky veľkosti „Predaj skončil", skryté okrem PRESNE
@@ -169,27 +170,54 @@ describe("selectChangedStateDecisions", () => {
   });
 
   // Tretia fáza: vyprázdniť availabilityInStock LEN tam, kde uložený text nie je prázdny.
-  it("„Už sa nebude predávať“: clearInStockRows only for live variants with a non-empty stored availabilityInStock text", async () => {
+  it("„Už sa nebude predávať“: clears availabilityInStock only for live variants with a non-empty stored text (any text)", async () => {
     await insertTestVariantForProduct(db, "PC", "PC/S", { pairCode: "6", availabilityInStockText: "Skladom" });
     await insertTestVariantForProduct(db, "PC", "PC/M", { pairCode: "6", availabilityInStockText: "" });
     await insertTestVariantForProduct(db, "PC", "PC/L", { pairCode: "6", availabilityInStockText: "Predaj skončil" });
     await insertTestVariantForProduct(db, "PC", "PC/XL", { pairCode: "6", availabilityInStockText: "Skladom", missingSince: new Date("2026-01-01T00:00:00Z") });
+    await insertTestVariantForProduct(db, "PC", "PC/XXL", { pairCode: "6", availabilityInStockText: "Do 3 dní" });
     await insertTestVariantForProduct(db, "PE", "PE", { availabilityInStockText: "" });
-    // „Nie je skladom" nikdy nič nevyprázdňuje.
-    await insertTestVariantForProduct(db, "PU2", "PU2", { availabilityInStockText: "Skladom" });
     const at = new Date("2026-01-02T00:00:00Z");
     await db.insert(pairingDecisions).values([
       { productKey: "PC", status: "discontinued", url: null, decidedBy: userId, decidedAt: at, updatedAt: at },
       { productKey: "PE", status: "discontinued", url: null, decidedBy: userId, decidedAt: at, updatedAt: at },
-      { productKey: "PU2", status: "unavailable", url: null, decidedBy: userId, decidedAt: at, updatedAt: at },
     ]);
 
     const result = await selectChangedStateDecisions(db);
-    expect([...result.clearInStockRows].sort((a, b) => a.code.localeCompare(b.code))).toEqual([
-      { productKey: "PC", code: "PC/L" },
-      { productKey: "PC", code: "PC/S" },
+    expect([...result.clearRows].sort((a, b) => a.code.localeCompare(b.code))).toEqual([
+      { productKey: "PC", code: "PC/L", field: "availabilityInStock" },
+      { productKey: "PC", code: "PC/S", field: "availabilityInStock" },
+      { productKey: "PC", code: "PC/XXL", field: "availabilityInStock" },
     ]);
-    expect([...result.productKeys].sort()).toEqual(["PC", "PE", "PU2"]);
+    // availabilityOutOfStock prepíše hlavný import („Predaj skončil") — ručný text sa pri ukončení neohlasuje.
+    expect(result.customTextCodes).toEqual([]);
+    expect([...result.productKeys].sort()).toEqual(["PC", "PE"]);
+  });
+
+  // Rozhodnutie majiteľa 7. 12. 2026: výslovný „Skladom" / „Momentálne
+  // vypredané" (v ktoromkoľvek poli) sa pri zápise riadka vyprázdni, iný ručný
+  // text ostane a ohlási sa.
+  it("„Nie je skladom“: clears exact Skladom / Momentálne vypredané in either field, reports (never clears) another manual text", async () => {
+    await insertTestVariantForProduct(db, "PQ", "PQ/S", { pairCode: "7", availabilityInStockText: "Skladom", availabilityOutOfStockText: "Momentálne vypredané" });
+    await insertTestVariantForProduct(db, "PQ", "PQ/M", { pairCode: "7", availabilityInStockText: "Do 3 dní", availabilityOutOfStockText: "Skladom" });
+    await insertTestVariantForProduct(db, "PQ", "PQ/L", { pairCode: "7", availabilityInStockText: "", availabilityOutOfStockText: "" });
+    await insertTestVariantForProduct(db, "PQ", "PQ/XL", { pairCode: "7", availabilityInStockText: "Momentálne vypredané", availabilityOutOfStockText: "Na objednávku" });
+    // Ukončenú veľkosť „Nie je skladom" nemení vôbec — ani jej texty.
+    await insertTestVariantForProduct(db, "PQ", "PQ/3XL", { pairCode: "7", availabilityInStockText: "Predaj skončil", availabilityOutOfStockText: "Momentálne vypredané" });
+    const at = new Date("2026-01-02T00:00:00Z");
+    await db.insert(pairingDecisions).values({ productKey: "PQ", status: "unavailable", url: null, decidedBy: userId, decidedAt: at, updatedAt: at });
+
+    const result = await selectChangedStateDecisions(db);
+    expect(result.rows.map((r) => r.code)).toEqual(["PQ/L", "PQ/M", "PQ/S", "PQ/XL"]);
+    for (const row of result.rows) expect(row).toEqual({ productKey: "PQ", code: row.code, pairCode: "7", ...SOLD_OUT });
+    expect(result.clearRows.map((r) => [r.field, r.code])).toEqual([
+      ["availabilityOutOfStock", "PQ/M"],
+      ["availabilityInStock", "PQ/S"],
+      ["availabilityOutOfStock", "PQ/S"],
+      ["availabilityInStock", "PQ/XL"],
+    ]);
+    expect(result.clearRows.every((r) => r.productKey === "PQ")).toBe(true);
+    expect(result.customTextCodes).toEqual(["PQ/M", "PQ/XL"]);
   });
 
   it("„Už sa nebude predávať“ on a hidden product keeps its visibility (no productVisibility column)", async () => {
