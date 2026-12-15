@@ -2,6 +2,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { log } from "../../logger.js";
 import { buildShoptetAdminOrderUrl } from "../orders/queries.js";
 import { loginToShoptetAdmin } from "./admin-login.js";
+import { readStorageState, saveStorageState } from "./admin-session-store.js";
 import { guardShoptetAdminSession } from "../shoptet-http/backoff.js";
 import { noteShoptetAdminSession } from "../shoptet-http/request-tally.js";
 import { DEFAULT_TIMEOUT_MS, runInChildProcess } from "./child-runner.js";
@@ -53,9 +54,11 @@ export async function runOrderNoteWriteback(
       ...(executablePath === undefined ? {} : { executablePath }),
       args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
     });
-    const context = await browser.newContext({ acceptDownloads: false });
+    const storageState = await readStorageState(config.sessionDir);
+    const context = await browser.newContext({ acceptDownloads: false, ...(storageState === undefined ? {} : { storageState }) });
     const page = await context.newPage();
     await loginToShoptetAdmin(page, config);
+    await saveStorageState(context, config.sessionDir);
 
     for (const order of orders) {
       results.push(await writeOneOrderNote(page, config.adminBaseUrl, order));
