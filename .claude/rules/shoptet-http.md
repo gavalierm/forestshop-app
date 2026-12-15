@@ -56,6 +56,11 @@ paths:
   `guardShoptetAdminSession` púšťa relácie po jednej, takže dve úlohy naraz
   nepošlú dve prihlásenia. Nová Playwright relácia do administrácie musí ísť
   cez `readStorageState`/`saveStorageState` a `guardShoptetAdminSession`.
+  Pokus sa zapíše PRED odoslaním, takže sa ráta aj ten, po ktorom beh spadne.
+  Chýbajúci formulár nestačí ako dôkaz platnej relácie: stránka „login attack“ ho
+  tiež nemá, preto `loginToShoptetAdmin` kontroluje aj adresu (`/admin`). Nie je to
+  `ShoptetBlockedError`, lebo ten na hodinu zastaví aj exporty objednávok.
+  Po oprave hesla 24 h stopku zruší zmazanie `logins.json` z volume-u.
 - **Blok uprostred relácie:** `runShoptetImport` pri zlyhaní po prihlásení aj pri
   prázdnom výsledku z Logu (bloková stránka v Logu nespadne, len nemá riadky) volá
   `throwIfShoptetBlockPage`, takže aj taký beh dostane `shoptet_blocked:` a opakovanie.

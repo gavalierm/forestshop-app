@@ -41,6 +41,22 @@ export async function throwIfShoptetBlockPage(page: Page, status: number | null)
 }
 
 /**
+ * Chýbajúci prihlasovací formulár sám osebe neznamená platnú reláciu: po sérii
+ * prihlásení Shoptet presmeruje na stránku „we-have-registered-a-login-attack-
+ * from-your-ip-address…", ktorá formulár tiež nemá. Vráti dôvod, prečo otvorená
+ * stránka nie je administrácia; null = je.
+ *
+ * Zámerne nie `ShoptetBlockedError`: ten by na hodinu zastavil aj exporty
+ * objednávok a katalógu, ktorých sa odmietnuté prihlásenie netýka.
+ */
+function notAdminPageReason(page: Page): string | null {
+  const url = page.url();
+  if (url.includes("login-attack")) return "Shoptet hlási „login attack“ z tejto IP adresy a prihlásenie nepustí";
+  const { pathname } = new URL(url);
+  return pathname === "/admin" || pathname.startsWith("/admin/") ? null : `Shoptet namiesto administrácie otvoril ${pathname}`;
+}
+
+/**
  * Otvorí /admin/. Keď kontext nesie platnú uloženú reláciu (žiadny
  * prihlasovací formulár), vráti `{ loggedIn: false }` bez prihlásenia. Inak
  * pošle JEDNO prihlásenie, ak ho záznam prihlásení dovolí (`loginRefusal`);
@@ -63,6 +79,8 @@ export async function loginToShoptetAdmin(page: Page, config: AdminLoginConfig, 
     });
     if (isShoptetBlockPage(403, body)) throw new ShoptetBlockedError("prihlásenie do Shoptet administrácie");
   }
+  const notAdmin = notAdminPageReason(page);
+  if (notAdmin !== null) throw new Error(`Prihlásenie do Shoptetu sa neposlalo: ${notAdmin}`);
   if ((await page.getByPlaceholder("E-mail").count()) === 0) {
     log.info("shoptet admin: uložená relácia platí, bez prihlásenia");
     return { loggedIn: false };
@@ -70,6 +88,9 @@ export async function loginToShoptetAdmin(page: Page, config: AdminLoginConfig, 
   if (config.sessionDir !== undefined) {
     const refusal = loginRefusal(await readLoginLedger(config.sessionDir), now());
     if (refusal !== null) throw new Error(`Prihlásenie do Shoptetu sa neposlalo: ${refusal}`);
+    // Zapísať PRED odoslaním: pokus, po ktorom beh spadne (timeout, pád
+    // prehliadača), alebo priečinok, do ktorého sa nedá písať, by inak limit obišli.
+    await recordLoginAttempt(config.sessionDir, true, now());
   }
   await page.getByPlaceholder("E-mail").fill(config.user);
   await page.getByPlaceholder("Vaše heslo").fill(config.password);
@@ -79,10 +100,12 @@ export async function loginToShoptetAdmin(page: Page, config: AdminLoginConfig, 
   // je na `${adminBaseUrl}/admin/` a úspešné prihlásenie sa vráti na TÚ ISTÚ
   // URL (overené naživo pri návrhu #122). Jediný spoľahlivý signál zlyhania
   // je, že prihlasovací formulár je STÁLE na stránke.
-  const failed = (await page.getByPlaceholder("E-mail").count()) > 0;
-  if (config.sessionDir !== undefined) await recordLoginAttempt(config.sessionDir, !failed, now(), failed ? "prihlasovací formulár stále viditeľný" : undefined);
-  if (failed) {
-    throw new Error("Prihlásenie do Shoptetu zlyhalo (prihlasovací formulár stále viditeľný) — over SHOPTET_ADMIN_USER/PASSWORD");
+  const rejected = notAdminPageReason(page);
+  const formStillVisible = (await page.getByPlaceholder("E-mail").count()) > 0;
+  if (rejected !== null || formStillVisible) {
+    const reason = rejected ?? "prihlasovací formulár stále viditeľný";
+    if (config.sessionDir !== undefined) await recordLoginAttempt(config.sessionDir, false, now(), reason);
+    throw new Error(`Prihlásenie do Shoptetu zlyhalo (${reason})${rejected === null ? " — over SHOPTET_ADMIN_USER/PASSWORD" : ""}`);
   }
   log.info("shoptet admin: nové prihlásenie");
   return { loggedIn: true };

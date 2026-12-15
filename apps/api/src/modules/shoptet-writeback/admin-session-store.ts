@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { BrowserContext, BrowserContextOptions } from "playwright";
+import { log } from "../../logger.js";
 
 /**
  * Uložená relácia Shoptet administrácie a záznam prihlásení (audit
@@ -42,7 +43,11 @@ const ledgerPath = (dir: string): string => join(dir, "logins.json");
 async function readJson(path: string): Promise<unknown> {
   try {
     return JSON.parse(await readFile(path, "utf8")) as unknown;
-  } catch {
+  } catch (error) {
+    // Chýbajúci súbor je bežný stav (prvý beh), čokoľvek iné má byť v logu vidno.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      log.warn({ path, rawErrorMessage: error instanceof Error ? error.message : String(error) }, "shoptet admin: uložený stav sa nedá prečítať");
+    }
     return undefined;
   }
 }
@@ -91,6 +96,11 @@ export function loginRefusal(ledger: LoginLedger, now: number): string | null {
   return null;
 }
 
+/**
+ * Volá sa dvakrát: s `ok: true` tesne PRED odoslaním (aby sa započítal aj pokus,
+ * po ktorom beh spadne) a pri neúspechu ešte raz s `ok: false`, čo zastaví
+ * ďalšie prihlásenia na `LOGIN_FAIL_STOP_MS`.
+ */
 export async function recordLoginAttempt(dir: string, ok: boolean, now: number, note?: string): Promise<void> {
   const old = await readLoginLedger(dir);
   const attempts = [...old.attempts.filter((a) => now - a.at < 24 * 60 * 60 * 1000), { at: now, ok, ...(note === undefined ? {} : { note }) }];
