@@ -1,6 +1,6 @@
 {
   "name": "forestshop",
-  "version": "0.3.0-dev.360",
+  "version": "0.3.0-dev.361",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.0.0",
