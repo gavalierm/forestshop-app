@@ -38,6 +38,11 @@ const envSchema = z.object({
   // premennou/konfigurovateľnou — nikdy natvrdo v kóde (`.claude/rules/
   // orders.md`'s zásada "admin base patrí do config/env").
   SHOPTET_ADMIN_BASE_URL: z.string().url().default("https://www.forestshop.sk"),
+  // Audit prihlasovania 15. 12. 2026: uložená relácia Shoptet administrácie
+  // (Playwright storageState) a záznam prihlásení s limitom
+  // (`shoptet-writeback/admin-session-store.ts`). Nie je tajomstvo cesty, ale
+  // obsah priečinka sú cookies prihlásenia: patrí do vlastného volume-u.
+  SHOPTET_ADMIN_SESSION_DIR: z.string().min(1).default("./data/shoptet-admin"),
   // Odosielanie objednávky dodávateľovi mailom (#31) — rovnaký mechanizmus ako
   // stará appka (SMTP, env premenné). Nepovinné ako `SHOPTET_EXPORT_URL`
   // vyššie: bez `MAIL_HOST` appka beží ďalej, len odoslanie mailom vráti 503

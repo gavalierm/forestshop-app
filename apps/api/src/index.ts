@@ -165,7 +165,7 @@ const runShoptetWritebackFn =
     : (db2: typeof db, now: Date) =>
         runShoptetWritebackSequence(
           db2,
-          shoptetImportConfigFromBaseUrl(env.SHOPTET_ADMIN_BASE_URL, shoptetAdminUser, shoptetAdminPassword),
+          shoptetImportConfigFromBaseUrl(env.SHOPTET_ADMIN_BASE_URL, shoptetAdminUser, shoptetAdminPassword, env.SHOPTET_ADMIN_SESSION_DIR),
           now,
         );
 
@@ -179,7 +179,7 @@ const runRestockFn =
         runRestock({
           db: db2,
           now,
-          config: shoptetImportConfigFromBaseUrl(env.SHOPTET_ADMIN_BASE_URL, shoptetAdminUser, shoptetAdminPassword),
+          config: shoptetImportConfigFromBaseUrl(env.SHOPTET_ADMIN_BASE_URL, shoptetAdminUser, shoptetAdminPassword, env.SHOPTET_ADMIN_SESSION_DIR),
         });
 
 // issue 561: reťazený restock za supplier-stock beží cez `startRunNow`, ktoré
@@ -194,7 +194,7 @@ const runRestockLockedFn =
         runRestockLocked({
           db: db2,
           now,
-          config: shoptetImportConfigFromBaseUrl(env.SHOPTET_ADMIN_BASE_URL, shoptetAdminUser, shoptetAdminPassword),
+          config: shoptetImportConfigFromBaseUrl(env.SHOPTET_ADMIN_BASE_URL, shoptetAdminUser, shoptetAdminPassword, env.SHOPTET_ADMIN_SESSION_DIR),
         });
 
 // issue 598: Shoptet WAF od 21. 10. 2026 ráno blokuje IP servera — zablokovaný
@@ -212,7 +212,7 @@ const runOrderNoteWritebackFn =
     : (db2: typeof db, now: Date) =>
         runOrderNoteWritebackJob(
           db2,
-          orderNoteWritebackConfigFromBaseUrl(env.SHOPTET_ADMIN_BASE_URL, shoptetAdminUser, shoptetAdminPassword),
+          orderNoteWritebackConfigFromBaseUrl(env.SHOPTET_ADMIN_BASE_URL, shoptetAdminUser, shoptetAdminPassword, env.SHOPTET_ADMIN_SESSION_DIR),
           now,
         );
 
@@ -316,7 +316,7 @@ const app = createApp(db, {
   orderCustomerContact: orderCustomerContactDeps,
   fetchSupplierPage,
   restock: {
-    config: shoptetImportConfigFromBaseUrl(env.SHOPTET_ADMIN_BASE_URL, shoptetAdminUser ?? "", shoptetAdminPassword ?? ""),
+    config: shoptetImportConfigFromBaseUrl(env.SHOPTET_ADMIN_BASE_URL, shoptetAdminUser ?? "", shoptetAdminPassword ?? "", env.SHOPTET_ADMIN_SESSION_DIR),
     observe: restockBlockRetry.observe,
   },
   dpd: dpdDeps,

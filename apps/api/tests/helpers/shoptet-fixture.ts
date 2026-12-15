@@ -46,6 +46,10 @@ export interface ShoptetFixture {
   readonly baseUrl: string;
   setOutcome(mode: FixtureOutcomeMode): void;
   readonly logEntryCount: () => number;
+  /** Audit prihlasovania 15. 12. 2026: počet odoslaných prihlásení (POST /admin/do-login). */
+  readonly loginCount: () => number;
+  /** Zneplatní všetky relácie (ako vypršaná session na strane Shoptetu). */
+  expireSessions(): void;
   /** Seeds ONE pre-existing Log entry, as if a previous import already ran —
    * a real Shoptet instance's Log is NEVER empty (this shop's own Log is
    * already past #12000, confirmed live at #122's design), so every real
@@ -126,6 +130,9 @@ function countCsvDataRows(csvText: string): number {
 export async function startShoptetFixture(options: ShoptetFixtureOptions): Promise<ShoptetFixture> {
   const app = new Hono();
   let entries: string[] = [];
+  let logins = 0;
+  let sessionGeneration = 0;
+  const validSession = (cookie: string | undefined): boolean => cookie === `ok${String(sessionGeneration)}`;
   let nextId = 100;
   let outcome: FixtureOutcomeMode = "success";
   let failNextImportForm = false; // issue 387 E7 — one-shot, see failNextImportFormOnce() below
@@ -156,22 +163,23 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
 
   app.get("/admin/", (c) => {
     const cookie = getCookie(c, COOKIE_NAME);
-    return c.html(cookie === "ok" ? dashboardPage() : loginPage(false));
+    return c.html(validSession(cookie) ? dashboardPage() : loginPage(false));
   });
 
   app.post("/admin/do-login", async (c) => {
+    logins += 1;
     const body = await c.req.parseBody();
     const email = body["email"];
     const password = body["password"];
     if (email === options.user && password === options.password) {
-      setCookie(c, COOKIE_NAME, "ok", { httpOnly: true, path: "/" });
+      setCookie(c, COOKIE_NAME, `ok${String(sessionGeneration)}`, { httpOnly: true, path: "/" });
       return c.redirect("/admin/", 303);
     }
     return c.redirect("/admin/", 303);
   });
 
   app.get("/admin/import-produktov/", (c) => {
-    if (getCookie(c, COOKIE_NAME) !== "ok") return c.redirect("/admin/", 303);
+    if (!validSession(getCookie(c, COOKIE_NAME))) return c.redirect("/admin/", 303);
     if (failNextImportForm) {
       failNextImportForm = false; // one-shot — consumed, next request is normal again
       return c.html(importPage(true));
@@ -180,13 +188,13 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
   });
 
   app.get("/admin/import-produktov/log/", (c) => {
-    if (getCookie(c, COOKIE_NAME) !== "ok") return c.redirect("/admin/", 303);
+    if (!validSession(getCookie(c, COOKIE_NAME))) return c.redirect("/admin/", 303);
     return c.html(logPage(entries));
   });
 
   app.post("/admin/import-produktov/do-import", async (c) => {
     importSubmitted = true;
-    if (getCookie(c, COOKIE_NAME) !== "ok") return c.redirect("/admin/", 303);
+    if (!validSession(getCookie(c, COOKIE_NAME))) return c.redirect("/admin/", 303);
     const body = await c.req.parseBody();
     const file = body["file"];
     const text = file instanceof File ? await file.text() : "";
@@ -223,6 +231,10 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
       outcome = mode;
     },
     logEntryCount: () => entries.length,
+    loginCount: () => logins,
+    expireSessions: () => {
+      sessionGeneration += 1;
+    },
     seedPastEntry: () => {
       const id = nextId;
       nextId += 1;
