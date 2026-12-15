@@ -36,8 +36,8 @@ export function OrdersToolbar({
   // stav), takže sa doň nemieša.
   const baseSummary = summarizeOrderLines(scopedLines);
   const floorTotalQty = scopedFloorRows.reduce((sum, row) => sum + row.quantity, 0);
-  // issue 575: „remaining" floor riadku zrkadlí `isFloorRowResolved` (objednaný
-  // ALEBO stav postúpil), nie len `!ordered` — konzistentne s order riadkom.
+  // issue 575: „remaining" floor riadku zrkadlí `isFloorRowResolved` — rovnaká
+  // definícia ako pri order riadku.
   const floorRemainingQty = scopedFloorRows
     .filter((row) => !isFloorRowResolved(row))
     .reduce((sum, row) => sum + row.quantity, 0);
@@ -107,7 +107,7 @@ export function OrdersToolbar({
           title={
             hideResolved
               ? "Zobraziť aj riadky, ktoré sú už vybavené"
-              : "Skryť riadky, ktoré sú už vybavené (objednané / čaká sa / skladom / nedostupné)"
+              : "Skryť riadky, ktoré sú už odškrtnuté"
           }
           onClick={onToggleHideResolved}
         >

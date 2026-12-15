@@ -505,20 +505,22 @@ export function App(): JSX.Element {
                       badgeStatus={automationStatus}
                     />
                     <div className="main">
-                      <ImportProblemsBanner />
-                      <Topbar
-                        title={isVisibleTabId(activeTabId) ? (tab?.label ?? null) : null}
-                        greeting={`Prihlásený: ${me.displayName} (${me.role})`}
-                        role={me.role}
-                        onSessionExpired={reload}
-                        onLogout={logout}
-                        passwordPanelOpen={passwordPanelOpen}
-                        onTogglePasswordPanel={() => {
-                          setPasswordPanelOpen((open) => !open);
-                        }}
-                      >
-                        <ChangePasswordForm email={me.email} onSessionExpired={reload} />
-                      </Topbar>
+                      <div className="main-sticky">
+                        <ImportProblemsBanner onSessionExpired={reload} />
+                        <Topbar
+                          title={isVisibleTabId(activeTabId) ? (tab?.label ?? null) : null}
+                          greeting={`Prihlásený: ${me.displayName} (${me.role})`}
+                          role={me.role}
+                          onSessionExpired={reload}
+                          onLogout={logout}
+                          passwordPanelOpen={passwordPanelOpen}
+                          onTogglePasswordPanel={() => {
+                            setPasswordPanelOpen((open) => !open);
+                          }}
+                        >
+                          <ChangePasswordForm email={me.email} onSessionExpired={reload} />
+                        </Topbar>
+                      </div>
                       <main className={tab?.wide === true ? "main-wide" : undefined}>
                         {logoutError !== "" && <p role="alert">{logoutError}</p>}
                         {ActiveComponent !== null && <ActiveComponent role={me.role} onSessionExpired={reload} />}

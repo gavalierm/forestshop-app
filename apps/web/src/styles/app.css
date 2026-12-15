@@ -598,14 +598,16 @@ tr:last-child td {
   display: flex;
   flex-direction: column;
 }
-/* issue 611: veľký červený pruh nad každou obrazovkou. Lepí sa nad `.topbar`
-   (vyšší z-index), aby ostal vidieť aj pri rolovaní; dlhý zoznam má vlastné
-   rolovanie, aby na telefóne nezakryl celú stránku. */
-.import-problems {
+/* issue 611: veľký červený pruh nad každou obrazovkou. Lepí sa SPOLU s lištou
+   (spoločný obal), takže pri rolovaní ostáva vidieť pruh aj používateľské menu;
+   dlhý zoznam má vlastné rolovanie, aby na telefóne nezakryl celú stránku. */
+.main-sticky {
   position: sticky;
   top: 0;
-  z-index: 11;
-  max-height: 40vh;
+  z-index: 10;
+}
+.import-problems {
+  max-height: 30vh;
   overflow-y: auto;
   display: flex;
   flex-direction: column;

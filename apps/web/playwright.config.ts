@@ -9,6 +9,13 @@ export default defineConfig({
   // dotýkajúci sa obrazoviek) nezdvojnásobil zaťaženie. V CI (`process.env.CI`,
   // GitHub Actions ho nastavuje automaticky) ostáva predvolený počet.
   workers: process.env.CI ? undefined : 1,
+  // issue 611: `import-problems.spec.ts` rozsvieti červený pruh v ZDIEĽANEJ
+  // databáze (vidno ho na každej obrazovke a mení stav na Sync zo Shoptetu),
+  // preto beží sám, až po všetkých ostatných. Samostatne: `--no-deps`.
+  projects: [
+    { name: "app", testIgnore: "**/import-problems.spec.ts" },
+    { name: "import-problems", testMatch: "**/import-problems.spec.ts", dependencies: ["app"] },
+  ],
   use: {
     baseURL: "http://127.0.0.1:5173",
     trace: "on-first-retry",

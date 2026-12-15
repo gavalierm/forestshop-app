@@ -416,7 +416,8 @@ paths:
 - **Problém s importom zo Shoptetu svieti aj v červenom pruhu nad KAŽDOU obrazovkou
   (issue 611, majiteľ: karta v Upozorneniach nestačí).** `ImportProblemsBanner` číta
   `GET /api/import-problems` každú minútu: otvorené karty typu `import_shoptet` (aj
-  odložené) + posledný úspešný `orders-import` starší než hodina. Nepridávaj mu tlačidlo
+  odložené) + posledný úspešný `orders-import` starší než hodina; tri neúspešné kontroly po sebe =
+  „Server appky neodpovedá". Nepridávaj mu tlačidlo
   na zavretie. Nový problém načítania = karta typu `import_shoptet` cez
   `upsertUpozornenie`, pruh ju ukáže sám. V e2e ho zapína `scripts/e2e-import-problem.ts`;
   zámerne nemá `role="alert"`, aby nekolidoval s `getByRole("alert")` v iných specoch.

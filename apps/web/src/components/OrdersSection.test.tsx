@@ -504,7 +504,7 @@ afterEach(() => {
 it("📦 highlight odkryje skupinu skrytú chipom aj riadok skrytý „skryť vybavené\" a zvýrazní ho", async () => {
   // Uložený chip = INÝ dodávateľ (Alfa) → highlight musí prepnúť na Beta;
   // „skryť vybavené" zapnuté → highlight musí odkryť vybavený riadok B-1
-  // (LINE_NOVA je v stave „skladom" = `isLineResolved`).
+  // (odškrtnutá LINE_NOVA).
   // jsdom neimplementuje `scrollIntoView` — highlight ho volá v kroku 3.
   Element.prototype.scrollIntoView = () => {};
   window.localStorage.setItem("forestshop.orders.selectedSupplier", "Dodávateľ Alfa");
@@ -513,7 +513,7 @@ it("📦 highlight odkryje skupinu skrytú chipom aj riadok skrytý „skryť vy
 
   fetchOpenOrders.mockResolvedValue([
     { supplier: "Dodávateľ Alfa", lines: [LINE_STARA], email: null },
-    { supplier: "Dodávateľ Beta", lines: [LINE_NOVA], email: null },
+    { supplier: "Dodávateľ Beta", lines: [{ ...LINE_NOVA, ordered: true }], email: null },
   ]);
 
   render(<OrdersSection role="manazer" onSessionExpired={() => {}} />);

@@ -160,8 +160,7 @@ paths:
   „skryť vybavené" (code review nález). Odkrytie: (1) chip filter →
   `selectSupplier(cieľ)` keď je vybraný INÝ dodávateľ; (2) „skryť vybavené"
   → `setHideResolved(false)` RAW setterom (NEpersistuje preferenciu — perzistuje
-  len `toggleHideResolved`), lebo nedostupný riadok je `isLineResolved`
-  (state !== "objednane"). 📦 je štvorcové tlačidlo ZDIEĽAJÚCE
+  len `toggleHideResolved`), lebo odškrtnutý riadok je `isLineResolved`. 📦 je štvorcové tlačidlo ZDIEĽAJÚCE
   `.customer-contact-btn` štýl (na `<a>` + `text-decoration:none`), NEgatované
   (len navigácia); odkrývacie vetvy overuje UNIT test (e2e beží s čerstvým
   úložiskom = žiadny chip/hideResolved).
