@@ -42,12 +42,19 @@ export interface ShoptetFixtureOptions {
   readonly importPageMentionsBlockText?: boolean;
 }
 
+// Skutočná adresa začína rovnako (blok IP z 15. 12. 2026), koniec so samotnou IP je vynechaný.
+const LOGIN_ATTACK_PATH = "/we-have-registered-a-login-attack-from-your-ip-address/";
+
 export interface ShoptetFixture {
   readonly baseUrl: string;
   setOutcome(mode: FixtureOutcomeMode): void;
   readonly logEntryCount: () => number;
   /** Audit prihlasovania 15. 12. 2026: počet odoslaných prihlásení (POST /admin/do-login). */
   readonly loginCount: () => number;
+  /** `/admin/` presmeruje na stránku „login attack" (stav 200, bez prihlasovacieho formulára): hneď, alebo až po odoslaní prihlásenia. */
+  showLoginAttackPage(when: "always" | "after-login" | "never"): void;
+  /** Odoslané prihlásenie nikdy nedostane odpoveď (server spadne uprostred). */
+  dropLoginResponse(): void;
   /** Zneplatní všetky relácie (ako vypršaná session na strane Shoptetu). */
   expireSessions(): void;
   /** Seeds ONE pre-existing Log entry, as if a previous import already ran —
@@ -132,6 +139,8 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
   let entries: string[] = [];
   let logins = 0;
   let sessionGeneration = 0;
+  let loginAttack: "always" | "after-login" | "never" = "never";
+  let dropLogin = false;
   const validSession = (cookie: string | undefined): boolean => cookie === `ok${String(sessionGeneration)}`;
   let nextId = 100;
   let outcome: FixtureOutcomeMode = "success";
@@ -163,11 +172,15 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
 
   app.get("/admin/", (c) => {
     const cookie = getCookie(c, COOKIE_NAME);
+    if (loginAttack === "always" || (loginAttack === "after-login" && logins > 0)) return c.redirect(LOGIN_ATTACK_PATH, 302);
     return c.html(validSession(cookie) ? dashboardPage() : loginPage(false));
   });
 
+  app.get(LOGIN_ATTACK_PATH, (c) => c.html("<html><body><h1>We have registered a login attack from your IP address</h1></body></html>"));
+
   app.post("/admin/do-login", async (c) => {
     logins += 1;
+    if (dropLogin) return new Promise<Response>(() => undefined);
     const body = await c.req.parseBody();
     const email = body["email"];
     const password = body["password"];
@@ -232,6 +245,12 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
     },
     logEntryCount: () => entries.length,
     loginCount: () => logins,
+    showLoginAttackPage: (when) => {
+      loginAttack = when;
+    },
+    dropLoginResponse: () => {
+      dropLogin = true;
+    },
     expireSessions: () => {
       sessionGeneration += 1;
     },
