@@ -73,7 +73,9 @@ EXPOSE 3000
 # `USER node` below can never write into it. Creating it here (still root,
 # before dropping privileges) means any FRESH volume on any new host inherits
 # `node:node` ownership from the image, not root.
-RUN mkdir -p /data/catalog-raw /data/orders-raw && chown -R node:node /data/catalog-raw /data/orders-raw
+# /data/shoptet-admin (SHOPTET_ADMIN_SESSION_DIR, volume `shoptet-admin`): uložená relácia
+# Shoptet administrácie a záznam prihlásení — rovnaký dôvod vlastníctva ako vyššie.
+RUN mkdir -p /data/catalog-raw /data/orders-raw /data/shoptet-admin && chown -R node:node /data/catalog-raw /data/orders-raw /data/shoptet-admin
 # `node` is the non-root user (uid 1000) baked into the base image. node_modules
 # above stays root-owned (installed before this point), which is fine — pnpm
 # leaves it world-readable, and the app only ever needs to READ it, never write.

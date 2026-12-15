@@ -1,6 +1,7 @@
 import type { Page } from "playwright";
 import { log } from "../../logger.js";
 import { isShoptetBlockPage, ShoptetBlockedError } from "../shoptet-http/blocked.js";
+import { loginRefusal, readLoginLedger, recordLoginAttempt } from "./admin-session-store.js";
 
 /** Zdieľané prihlásenie do Shoptet admina — extrahované z #122's
  * `playwright-import.ts`'s `login()` (issue 123 potrebuje to isté, len na
@@ -10,6 +11,8 @@ export interface AdminLoginConfig {
   readonly loginUrl: string;
   readonly user: string;
   readonly password: string;
+  /** Priečinok uloženej relácie a záznamu prihlásení (`admin-session-store.ts`). Bez neho (testy proti fixture) sa nič neukladá ani neobmedzuje. */
+  readonly sessionDir?: string;
 }
 
 /** Stav poslednej navigácie hlavného rámca. Po presmerovaní platí stav cieľovej stránky. */
@@ -37,7 +40,14 @@ export async function throwIfShoptetBlockPage(page: Page, status: number | null)
   if (isShoptetBlockPage(status, html)) throw new ShoptetBlockedError("relácia v Shoptet administrácii");
 }
 
-export async function loginToShoptetAdmin(page: Page, config: AdminLoginConfig): Promise<void> {
+/**
+ * Otvorí /admin/. Keď kontext nesie platnú uloženú reláciu (žiadny
+ * prihlasovací formulár), vráti `{ loggedIn: false }` bez prihlásenia. Inak
+ * pošle JEDNO prihlásenie, ak ho záznam prihlásení dovolí (`loginRefusal`);
+ * odmietnutie vyhodí chybu a nič neposiela. Volajúci po úspechu uloží
+ * reláciu (`saveStorageState`).
+ */
+export async function loginToShoptetAdmin(page: Page, config: AdminLoginConfig, now: () => number = Date.now): Promise<{ readonly loggedIn: boolean }> {
   const response = await page.goto(config.loginUrl, { waitUntil: "domcontentloaded" });
   // issue 598: Shoptet WAF od 21. 10. 2026 každé ráno vráti namiesto
   // prihlasovacej stránky blokovú stránku (403) — bez tejto kontroly to padalo
@@ -53,6 +63,14 @@ export async function loginToShoptetAdmin(page: Page, config: AdminLoginConfig):
     });
     if (isShoptetBlockPage(403, body)) throw new ShoptetBlockedError("prihlásenie do Shoptet administrácie");
   }
+  if ((await page.getByPlaceholder("E-mail").count()) === 0) {
+    log.info("shoptet admin: uložená relácia platí, bez prihlásenia");
+    return { loggedIn: false };
+  }
+  if (config.sessionDir !== undefined) {
+    const refusal = loginRefusal(await readLoginLedger(config.sessionDir), now());
+    if (refusal !== null) throw new Error(`Prihlásenie do Shoptetu sa neposlalo: ${refusal}`);
+  }
   await page.getByPlaceholder("E-mail").fill(config.user);
   await page.getByPlaceholder("Vaše heslo").fill(config.password);
   await page.getByRole("button", { name: "Prihlásenie" }).click();
@@ -61,7 +79,11 @@ export async function loginToShoptetAdmin(page: Page, config: AdminLoginConfig):
   // je na `${adminBaseUrl}/admin/` a úspešné prihlásenie sa vráti na TÚ ISTÚ
   // URL (overené naživo pri návrhu #122). Jediný spoľahlivý signál zlyhania
   // je, že prihlasovací formulár je STÁLE na stránke.
-  if ((await page.getByPlaceholder("E-mail").count()) > 0) {
+  const failed = (await page.getByPlaceholder("E-mail").count()) > 0;
+  if (config.sessionDir !== undefined) await recordLoginAttempt(config.sessionDir, !failed, now(), failed ? "prihlasovací formulár stále viditeľný" : undefined);
+  if (failed) {
     throw new Error("Prihlásenie do Shoptetu zlyhalo (prihlasovací formulár stále viditeľný) — over SHOPTET_ADMIN_USER/PASSWORD");
   }
+  log.info("shoptet admin: nové prihlásenie");
+  return { loggedIn: true };
 }

@@ -89,6 +89,10 @@ services:
       # späť na vyhľadávanie.
       SHOPTET_ORDERS_XML_URL:
       ORDERS_RAW_DIR: /data/orders-raw
+      # Audit prihlasovania 15. 12. 2026: uložená relácia Shoptet administrácie
+      # (cookies) a záznam prihlásení — bez volume-u by každý reštart
+      # kontajnera znamenal nové prihlásenie.
+      SHOPTET_ADMIN_SESSION_DIR: /data/shoptet-admin
       # issue 65: priamy odkaz do Shoptet administrácie pri riadku objednávky
       # — NA ROZDIEL od SHOPTET_EXPORT_URL/SHOPTET_ORDERS_URL vyššie toto
       # NIE JE tajomstvo (žiadny prihlasovací `hash`) a `env.ts`'s zod schéma
@@ -188,6 +192,7 @@ services:
     volumes:
       - catalog-raw:/data/catalog-raw
       - orders-raw:/data/orders-raw
+      - shoptet-admin:/data/shoptet-admin
     ports:
       - "127.0.0.1:8901:3000"
     logging: *default-logging
@@ -213,3 +218,4 @@ volumes:
   pgdata:
   catalog-raw:
   orders-raw:
+  shoptet-admin:
