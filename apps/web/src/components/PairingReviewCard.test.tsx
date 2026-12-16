@@ -493,5 +493,7 @@ it("produkt UŽ rozdelený (decision.status==='split') ukáže odznak + editor p
   expect(await screen.findByTestId("pairing-review-split-panel-PR-5")).toBeDefined();
   expect(screen.getByTestId("pairing-review-split-cancel-PR-5")).toBeDefined();
   expect(screen.queryByTestId("pairing-review-split-done-PR-5")).toBeNull();
+  // Ručné značky veľkostí aj pri rozdelenom produkte (tlačidlá Dodávateľ nemá / Zrušiť značku).
+  expect(screen.getByTestId("pairing-review-sizes-toggle-PR-5")).toBeDefined();
 });
 

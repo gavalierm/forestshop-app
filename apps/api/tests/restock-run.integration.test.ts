@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../src/db/client.js";
-import { products, restockEvents, shopProductUrl, supplierStock, variants } from "../src/db/schema.js";
+import { products, restockEvents, restockManualOffBaseline, shopProductUrl, supplierStock, variants } from "../src/db/schema.js";
 import type { ShoptetImportConfig } from "../src/modules/shoptet-writeback/config.js";
 import { runRestock, setRestockEnabled } from "../src/modules/restock/run.js";
 import { saveSupplierWarehouseName } from "../src/modules/shoptet-writeback/supplier-warehouse.js";
@@ -330,6 +330,8 @@ describe("prepínanie Vypredané → Skladom", () => {
       await seedVariant("W1", { availabilityInStockText: "", availabilityOutOfStockText: "" });
       // Posledný prijatý export už má dva sklady.
       await insertTestSnapshot(db, { fetchedAt: LATER, columns: ["code", "stock:Predajňa", "stock:Dodávatelia"], stockWarehouses: ["Predajňa", "Dodávatelia"] });
+      // Východisko ručných vypnutí pri viacerých skladoch už prebehlo (inak automatika nebeží).
+      await db.insert(restockManualOffBaseline).values({ id: "warehouse", doneAt: LATER });
     });
 
     // Rozhodnutie majiteľa 16. 12. 2026: sklad dodávateľov je vypínač, „predáva sa" = 1000.

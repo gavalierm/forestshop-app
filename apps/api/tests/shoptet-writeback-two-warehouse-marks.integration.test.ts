@@ -7,6 +7,7 @@ import { SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX } from "../src/modules/shoptet-write
 import { runShoptetWritebackSequence } from "../src/modules/shoptet-writeback/run-writeback-sequence.js";
 import { setStateWritebackEnabled } from "../src/modules/shoptet-writeback/state-writeback-settings.js";
 import { saveSupplierWarehouseName } from "../src/modules/shoptet-writeback/supplier-warehouse.js";
+import { resolveUpozornenie } from "../src/modules/upozornenia/service.js";
 import { insertTestSnapshot } from "./helpers/catalog.js";
 import { withCleanDb } from "./helpers/db.js";
 import { insertTestVariantForProduct } from "./helpers/orders.js";
@@ -174,6 +175,76 @@ describe("stavový zápis pri dvoch skladoch: značka veľkosti a Predaj skonči
       const [closed] = await cards();
       expect(closed?.resolvedAt).not.toBeNull();
       expect(closed?.details).toContain("Dokončené po doprodaní");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  async function decide(productKey: string): Promise<void> {
+    await db.insert(pairingDecisions).values({
+      productKey,
+      status: "discontinued",
+      url: null,
+      decidedBy: userId,
+      decidedAt: new Date("2026-12-16T10:00:00Z"),
+      updatedAt: new Date("2026-12-16T10:00:00Z"),
+    });
+  }
+
+  async function decisionSyncedAt(productKey: string): Promise<Date | null> {
+    const [row] = await db.select({ v: pairingDecisions.stateSyncedAt }).from(pairingDecisions).where(eq(pairingDecisions.productKey, productKey));
+    return row?.v ?? null;
+  }
+
+  // Recenzia, nález 1 (zápis 0 vyprázdni starý text) a nález 8 (staré 999999 v predajni).
+  it(
+    "zápis 0 pri značke veľkosti aj čakajúcom Predaj skončil vyprázdni starý výslovný text; iný ručný text ostane; 999999 v predajni = kusy neznáme",
+    async () => {
+      await addSize("P4", "P4/L", "1", "L", 0, 1);
+      await db.update(variants).set({ availabilityInStockText: "Skladom", availabilityOutOfStockText: "Momentálne vypredané" }).where(eq(variants.code, "P4/L"));
+      expect(await setSizeMark(db, { productKey: "P4", code: "P4/L", mark: "off", actorUserId: userId, now: NOW })).toBe("ok");
+      await addSize("P5", "P5/L", "2", "L", 999_999, 2);
+      await addSize("P5", "P5/M", "1", "M", 2, 1);
+      await db.update(variants).set({ availabilityInStockText: "Do 3 dní" }).where(eq(variants.code, "P5/L"));
+      await db.update(variants).set({ availabilityOutOfStockText: "Skladom" }).where(eq(variants.code, "P5/M"));
+      await decide("P5");
+
+      const first = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-12-16T10:55:00Z"));
+
+      expect(first.state).toMatchObject({ status: "ok", productCount: 0, customAvailabilityTextCodes: ["P5/L"] });
+      expect(fixture.uploadedCsvs().map(csvLines)).toEqual([
+        ["code;pairCode;stock:Dodávatelia", "P5/L;2;0", "P5/M;1;0", "P4/L;1;0"],
+        ["code;availabilityInStock", "P4/L;"],
+        ["code;availabilityOutOfStock", "P5/M;", "P4/L;"],
+      ]);
+      // Predaj skončil čaká (kusy v predajni), značka veľkosti je zapísaná.
+      expect(await decisionSyncedAt("P5")).toBeNull();
+      expect((await variant("P4/L")).manualOffSyncedAt).not.toBeNull();
+      const [card] = await db.select().from(upozornenie).where(eq(upozornenie.dedupKey, `${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}P5`));
+      expect(card?.details).toContain("L: kusy v predajni neznáme, M: 2 ks");
+      expect(card?.details).not.toContain("999999");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // Recenzia, nález 6: dokončenie po doprodaní sa zaloguje aj bez otvorenej karty.
+  it(
+    "dokončenie Predaj skončil po doprodaní je v completedAfterSellOut aj keď kartu niekto medzitým vybavil",
+    async () => {
+      await addSize("P6", "P6/M", "1", "M", 2, 1);
+      await decide("P6");
+      const first = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-12-16T10:55:00Z"));
+      expect(first.state).toMatchObject({ status: "ok", productCount: 0 });
+      const [card] = await db.select().from(upozornenie).where(eq(upozornenie.dedupKey, `${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}P6`));
+      if (card === undefined) throw new Error("karta chýba");
+      expect(await resolveUpozornenie(db, { id: card.id, resolvedByUserId: userId, now: new Date("2026-12-16T11:00:00Z") })).toBe(true);
+
+      await db.update(variants).set({ stockByWarehouse: { [SHOP]: 0, [SUPPLIER]: 0 }, stock: 0 }).where(eq(variants.code, "P6/M"));
+      const second = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-12-16T11:55:00Z"));
+
+      expect(second.state).toMatchObject({ status: "ok", productCount: 1, completedAfterSellOut: ["P6"] });
+      expect(await decisionSyncedAt("P6")).not.toBeNull();
+      const cards = await db.select().from(upozornenie).where(eq(upozornenie.dedupKey, `${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}P6`));
+      expect(cards).toHaveLength(1);
     },
     TEST_TIMEOUT_MS,
   );

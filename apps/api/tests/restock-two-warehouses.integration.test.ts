@@ -1,12 +1,14 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../src/db/client.js";
-import { pairingDecisions, products, shopProductUrl, supplierStock, upozornenie, users, variants } from "../src/db/schema.js";
+import { pairingDecisions, products, restockManualOffBaseline, shopProductUrl, supplierStock, upozornenie, users, variants } from "../src/db/schema.js";
+import { setPairingDecision } from "../src/modules/pairing-review/decisions.js";
 import { selectRestockCandidates } from "../src/modules/restock/queries.js";
 import { runRestock, setRestockEnabled } from "../src/modules/restock/run.js";
 import type { ShoptetImportConfig } from "../src/modules/shoptet-writeback/config.js";
 import { saveSupplierWarehouseName } from "../src/modules/shoptet-writeback/supplier-warehouse.js";
-import { resolveUpozornenie } from "../src/modules/upozornenia/service.js";
+import { SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX } from "../src/modules/shoptet-writeback/sale-ended-shop-stock.js";
+import { resolveUpozornenie, upsertUpozornenie } from "../src/modules/upozornenia/service.js";
 import { insertTestSnapshot } from "./helpers/catalog.js";
 import { withCleanDb } from "./helpers/db.js";
 
@@ -41,6 +43,8 @@ describe("automatika po veľkostiach — dva sklady", () => {
     snapshotId = await insertTestSnapshot(db, { fetchedAt: NOW, columns: ["code", "stock:Predajňa", COLUMN], stockWarehouses: ["Predajňa", "Dodávatelia"] });
     expect(await saveSupplierWarehouseName(db, "Dodávatelia", NOW)).toMatchObject({ ok: true });
     await setRestockEnabled(db, true, NOW);
+    // Východisko ručných vypnutí pri viacerých skladoch už prebehlo (inak automatika nebeží).
+    await db.insert(restockManualOffBaseline).values({ id: "warehouse", doneAt: NOW });
   });
   afterEach(async () => {
     await close();
@@ -188,5 +192,42 @@ describe("automatika po veľkostiach — dva sklady", () => {
     expect((await row("Z/M"))?.manualOffAt).toBeNull();
     expect(await db.select().from(pairingDecisions).where(eq(pairingDecisions.productKey, "P"))).toEqual([]);
     expect((await selectRestockCandidates(db, NOW, COLUMN)).picked.map((c) => c.variantCode)).toEqual(["P/L", "P/M", "Z/M"]);
+  });
+
+  // Recenzia, nález 1: starý restock zapisoval availabilityOutOfStock „Skladom".
+  // Pri každom zápise 0 sa starý výslovný text vyprázdni tým istým importom ako pri zapnutí.
+  it("vypnutie vyprázdni starý výslovný „Skladom“ / „Momentálne vypredané“ v oboch poliach; iný ručný text ostane a ohlási sa", async () => {
+    await supplier("https://d.example/vyp", { availability: "unavailable", availabilityText: "nie je skladom" });
+    await size("V", "V/M", "https://d.example/vyp", 0, 1000, { availabilityInStockText: "Skladom", availabilityOutOfStockText: "Momentálne vypredané" });
+    await size("V", "V/L", "https://d.example/vyp", 0, 1000, { availabilityInStockText: "Do 3 dní", availabilityOutOfStockText: "Skladom" });
+
+    const result = await runRestock({ db, now: NOW, config: CONFIG, importToShoptet: importFn });
+
+    expect(result).toMatchObject({ status: "ok", switched: 0, offCodes: ["V/L", "V/M"], customAvailabilityTextCodes: ["V/L"], warnings: [] });
+    expect(uploads).toEqual([
+      "code;pairCode;stock:Dodávatelia\r\nV/L;;0\r\nV/M;;0\r\n",
+      "code;availabilityInStock\r\nV/M;\r\n",
+      "code;availabilityOutOfStock\r\nV/L;\r\nV/M;\r\n",
+    ]);
+  });
+
+  // Recenzia, nález 7: Zrušiť značku produktu zatvorí aj jeho karty.
+  it("Zrušiť značku produktu zatvorí karty „produkt-nema:“ aj „predaj-skoncil-kusy:“", async () => {
+    const [user] = await db.insert(users).values({ email: "c@forestshop.sk", passwordHash: "x", displayName: "C", role: "manazer" }).returning({ id: users.id });
+    if (user === undefined) throw new Error("príprava zlyhala");
+    await size("R", "R/M", "https://d.example/r", 0, 0);
+    await db.insert(pairingDecisions).values({ productKey: "R", status: "unavailable", url: null, decidedBy: user.id, decidedAt: NOW, updatedAt: NOW });
+    for (const dedupKey of ["produkt-nema:R", `${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}R`, "produkt-nema:INY"]) {
+      await upsertUpozornenie(db, { type: "velkost_vypnuta", source: "appka", title: dedupKey, dedupKey, now: NOW });
+    }
+
+    expect(await setPairingDecision(db, { productKey: "R", status: "revert", actorUserId: user.id, now: NOW })).toBe("ok");
+
+    const cards = await db.select({ dedupKey: upozornenie.dedupKey, resolvedAt: upozornenie.resolvedAt }).from(upozornenie);
+    expect(Object.fromEntries(cards.map((c) => [c.dedupKey, c.resolvedAt]))).toEqual({
+      "produkt-nema:R": NOW,
+      [`${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}R`]: NOW,
+      "produkt-nema:INY": null,
+    });
   });
 });

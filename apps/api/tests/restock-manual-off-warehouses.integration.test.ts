@@ -5,13 +5,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import { afterEach, expect, it, vi } from "vitest";
-import { supplierStock, upozornenie, variants } from "../src/db/schema.js";
+import { restockManualOffBaseline, supplierStock, upozornenie, variants } from "../src/db/schema.js";
 import { decodeCp1250, parseDelimited } from "../src/modules/catalog/csv.js";
 import { ingestCatalog, type ExportFetcher } from "../src/modules/catalog/ingest.js";
 import { DEFAULT_SNAPSHOT_LIMITS } from "../src/modules/catalog/validation.js";
+import { SUPPLIER_WAREHOUSE_EMPTY_DEDUP_KEY } from "../src/modules/restock/manual-off.js";
 import { runRestock } from "../src/modules/restock/run.js";
 import type { ShoptetImportConfig } from "../src/modules/shoptet-writeback/config.js";
+import { SHOP_LEGACY_STOCK_DEDUP_KEY } from "../src/modules/shoptet-writeback/sale-ended-shop-stock.js";
 import { saveSupplierWarehouseName } from "../src/modules/shoptet-writeback/supplier-warehouse.js";
+import { insertTestSnapshot } from "./helpers/catalog.js";
 import { withCleanDb } from "./helpers/db.js";
 
 // Ručné vypnutie pri dvoch skladoch (rozhodnutie majiteľa 16. 12. 2026):
@@ -78,7 +81,7 @@ function fetcherOf(body: Buffer): ExportFetcher {
   return () => Promise.resolve({ body, sourceLabel: "fixtúra" });
 }
 
-async function setup(): Promise<{
+async function setup(options: { readonly warehouse?: boolean } = {}): Promise<{
   db: Awaited<ReturnType<typeof withCleanDb>>["db"];
   ingest: (cells: Parameters<typeof twoWarehouseExport>[0], now: Date) => Promise<void>;
   variant: (code: string) => Promise<{ state: string; manualOffAt: Date | null } | undefined>;
@@ -89,14 +92,14 @@ async function setup(): Promise<{
   const { db } = ctx;
   const dir = await mkdtemp(join(tmpdir(), "forestshop-raw-"));
   rawDir = dir;
-  expect(await saveSupplierWarehouseName(db, "Dodávatelia", new Date())).toMatchObject({ ok: true });
+  if (options.warehouse !== false) expect(await saveSupplierWarehouseName(db, "Dodávatelia", new Date())).toMatchObject({ ok: true });
   // Každý export iný (4859/46 v predajni), inak by ho brána vzala ako duplikát.
   let serial = 0;
   return {
     db,
     ingest: async (cells, now) => {
       serial += 1;
-      const body = twoWarehouseExport({ "4859/46": { shop: serial }, ...cells });
+      const body = twoWarehouseExport({ ...cells, "4859/46": { shop: serial, ...cells["4859/46"] } });
       const result = await ingestCatalog(db, { fetchExport: fetcherOf(body), now, rawDir: dir, limits: TEST_LIMITS });
       expect(result.status).toBe("accepted");
     },
@@ -182,4 +185,92 @@ it("vypnutie automatikou nie je ručné vypnutie ani po importe staršieho expor
   await ingest({ "4859/58": { supplier: 0 } }, after(180_000));
   expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: after(180_000) });
   expect(await card("4859/58")).toBeUndefined();
+});
+
+// Východisko ručných vypnutí pri dvoch skladoch (recenzia, nález 2): riadok
+// východiska sa spotrebuje, len keď je sklad dodávateľov nastavený, export ho
+// má a nie je prázdny. Prázdny sklad = karta v Upozorneniach; automatika pri
+// viacerých skladoch dovtedy nebeží.
+const SIZES = ["46", "48", "50", "52", "54", "56", "58", "60"];
+const allSupplier = (value: number): Record<string, { readonly supplier: number }> =>
+  Object.fromEntries(SIZES.map((size) => [`4859/${size}`, { supplier: value }]));
+const okImport = () =>
+  vi.fn(() => Promise.resolve({ ok: true as const, processed: 1, updated: 1, failed: 0, errorDetail: null, rawResultText: "OK" }));
+const HOUR = 3_600_000;
+
+it("nastavený nový sklad dodávateľov s nulami nespotrebuje východisko a nič neoznačí; karta „Sklad dodávateľov je prázdny“", async () => {
+  const { db, ingest, variant } = await setup();
+  const start = new Date();
+  const at = (ms: number): Date => new Date(start.getTime() + ms);
+  await db.insert(supplierStock).values(
+    ["56", "58", "60"].map((sizeLabel) => ({ ...SUPPLIER_ROW, sizeLabel, availability: "available" as const, checkedAt: at(-6 * HOUR), confirmedAt: at(-6 * HOUR) })),
+  );
+  // Predchádzajúci prijatý export už sklad dodávateľov mal (všade 0).
+  await insertTestSnapshot(db, { fetchedAt: at(-6 * HOUR), columns: ["code", "stock:Predajňa", "stock:Dodávatelia"], stockWarehouses: ["Predajňa", "Dodávatelia"] });
+
+  await ingest(allSupplier(0), at(-5 * HOUR));
+
+  for (const size of ["56", "58", "60"]) expect((await variant(`4859/${size}`))?.manualOffAt).toBeNull();
+  expect(await db.select().from(restockManualOffBaseline)).toEqual([]);
+  const [empty] = await db.select().from(upozornenie).where(eq(upozornenie.dedupKey, SUPPLIER_WAREHOUSE_EMPTY_DEDUP_KEY));
+  expect(empty).toMatchObject({ type: "sklad_dodavatelov", resolvedAt: null, title: "Sklad dodávateľov je prázdny, pred zapnutím automatiky ho treba vyplniť (1000 pri predávaných veľkostiach)" });
+});
+
+it("nenastavený sklad nespotrebuje východisko; automatika pred východiskom nič nezapíše; po vyplnení sa východisko spraví raz a karta sa zatvorí", async () => {
+  const { db, ingest, variant, card } = await setup({ warehouse: false });
+  const start = new Date();
+  const at = (ms: number): Date => new Date(start.getTime() + ms);
+  await db.insert(supplierStock).values(
+    ["56", "58", "60"].map((sizeLabel) => ({ ...SUPPLIER_ROW, sizeLabel, availability: "available" as const, checkedAt: at(-6 * HOUR), confirmedAt: at(-6 * HOUR) })),
+  );
+
+  // Export so skladmi, sklad dodávateľov v appke ešte nenastavený.
+  await ingest(allSupplier(0), at(-5 * HOUR));
+  expect(await db.select().from(restockManualOffBaseline)).toEqual([]);
+
+  // Sklad nastavený, ale prázdny: východisko neprebehne, automatika nič nezapíše.
+  expect(await saveSupplierWarehouseName(db, "Dodávatelia", at(-4 * HOUR))).toMatchObject({ ok: true });
+  await ingest(allSupplier(0), at(-4 * HOUR));
+  expect(await db.select().from(restockManualOffBaseline)).toEqual([]);
+  for (const size of ["56", "58", "60"]) expect((await variant(`4859/${size}`))?.manualOffAt).toBeNull();
+  const before = okImport();
+  const stopped = await runRestock({ db, now: at(-4 * HOUR + 60_000), config: CONFIG, importToShoptet: before });
+  expect(stopped.status === "stopped" ? stopped.reason : stopped.status).toMatch(/východisk/);
+  expect(before).not.toHaveBeenCalled();
+
+  // Sklad vyplnený (1000 pri predávaných, 56 ostala ručne vypnutá): východisko raz, 56 označená.
+  await ingest({ ...allSupplier(1000), "4859/56": { supplier: 0 } }, at(-3 * HOUR));
+  expect(await db.select().from(restockManualOffBaseline)).toHaveLength(1);
+  expect((await variant("4859/56"))?.manualOffAt).toEqual(at(-3 * HOUR));
+  expect((await variant("4859/58"))?.manualOffAt).toBeNull();
+  expect((await card("4859/56"))?.resolvedAt).toBeNull();
+  const [empty] = await db.select().from(upozornenie).where(eq(upozornenie.dedupKey, SUPPLIER_WAREHOUSE_EMPTY_DEDUP_KEY));
+  expect(empty?.resolvedAt).toEqual(at(-3 * HOUR));
+
+  // Zrušená značka sa ďalším importom znova neoznačí (východisko len raz) a automatika beží.
+  await db.update(variants).set({ manualOffAt: null, manualOffSyncedAt: null }).where(eq(variants.code, "4859/56"));
+  await ingest({ ...allSupplier(1000), "4859/56": { supplier: 0 } }, at(-2 * HOUR));
+  expect((await variant("4859/56"))?.manualOffAt).toBeNull();
+  const after = okImport();
+  expect(await runRestock({ db, now: at(-2 * HOUR + 60_000), config: CONFIG, importToShoptet: after })).toMatchObject({ status: "ok", codes: ["4859/56"] });
+});
+
+// Staré 999999 v sklade predajne po pridaní skladu (recenzia, nález 8).
+it("hodnota ≥ 100000 v sklade predajne: jedna karta so zoznamom kódov; zatvorí sa, keď také hodnoty zmiznú", async () => {
+  const { db, ingest } = await setup();
+  const start = new Date();
+  const at = (ms: number): Date => new Date(start.getTime() + ms);
+  const legacyCard = async (): Promise<(typeof upozornenie.$inferSelect)[]> =>
+    db.select().from(upozornenie).where(eq(upozornenie.dedupKey, SHOP_LEGACY_STOCK_DEDUP_KEY));
+
+  await ingest({ "4859/48": { shop: 999_999 }, "4859/52": { shop: 100_000 }, "4859/54": { shop: 99_999 } }, at(-2 * HOUR));
+  const [open] = await legacyCard();
+  expect(open).toMatchObject({ type: "sklad_dodavatelov", resolvedAt: null, title: "V sklade predajne sú staré hodnoty 999999, prepíšte ich skutočnými kusmi" });
+  expect(open?.details).toContain("4859/48, 4859/52");
+  expect(open?.details).not.toContain("4859/54");
+
+  await ingest({ "4859/48": { shop: 2 } }, at(-HOUR));
+  const cards = await legacyCard();
+  expect(cards).toHaveLength(1);
+  expect(cards[0]?.resolvedAt).toEqual(at(-HOUR));
 });
