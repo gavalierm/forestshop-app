@@ -17,6 +17,7 @@ export interface WritebackRow {
 }
 
 const HEADER = ["code", "pairCode", "internalNote"] as const;
+assertNoStockColumn("buildWritebackCsv", HEADER);
 
 /** Shoptet CSV field-quoting: quote only when the value needs it (contains
  * the delimiter, a double quote, or a line break), doubling any inner quote —
@@ -30,6 +31,20 @@ function quoteField(value: string): string {
 
 function rowToLine(values: readonly string[]): string {
   return values.map(quoteField).join(";");
+}
+
+// Pri dvoch skladoch Shoptet zapíše `stock` do PREDVOLENÉHO skladu = predajne.
+// Zásobu smie zapisovať LEN stavový import (`buildStatesCsv`, stĺpec vyberá
+// `supplier-warehouse.ts`); každá iná hlavička sa pri načítaní modulu overí,
+// že žiadny skladový stĺpec nenesie.
+function isStockColumn(column: string): boolean {
+  return column === "stock" || column.startsWith("stock:") || column.startsWith("stockLocation");
+}
+
+function assertNoStockColumn(name: string, header: readonly string[]): void {
+  if (header.some(isStockColumn)) {
+    throw new Error(`${name}: hlavička nesmie obsahovať skladový stĺpec (${header.join(";")})`);
+  }
 }
 
 // issue 153: CSV-injection ochrana PRI ZÁPISE — `csvSafe` sa aplikuje na
@@ -108,6 +123,7 @@ const RESTOCK_HEADER = [
   "availabilityInStock",
   "availabilityOutOfStock",
 ] as const;
+assertNoStockColumn("buildRestockCsv", RESTOCK_HEADER);
 
 export function buildRestockCsv(rows: readonly RestockCsvRow[]): Buffer {
   if (rows.length === 0) {
@@ -138,7 +154,17 @@ export interface StateCsvRow {
   readonly status: StateWritebackStatus;
 }
 
-const STATE_HEADER = ["code", "pairCode", "productVisibility", "stock", "availabilityInStock", "availabilityOutOfStock"] as const;
+// `stock` pri e-shope s jedným skladom, `stock:<sklad dodávateľov>` pri
+// viacerých (nikdy vtedy `stock`, ten by vynuloval predajňu). Vyberá ho
+// `resolveStateStockColumn` (`supplier-warehouse.ts`) z posledného prijatého exportu.
+export type StateStockColumn = "stock" | `stock:${string}`;
+
+function stateHeader(stockColumn: StateStockColumn): readonly string[] {
+  if (stockColumn !== "stock" && (!stockColumn.startsWith("stock:") || stockColumn.length <= "stock:".length)) {
+    throw new Error(`buildStatesCsv: neplatný skladový stĺpec "${stockColumn}"`);
+  }
+  return ["code", "pairCode", "productVisibility", stockColumn, "availabilityInStock", "availabilityOutOfStock"];
+}
 
 // Mapovanie stavov — presne stará appka's zákon (`import_builder.py`'s
 // `state_rows`/`export_helpers.py`'s `_VYPREDANE`/`_SKONCIL`): unavailable →
@@ -175,13 +201,14 @@ export function dedupeStateRowsByCode(rows: readonly StateCsvRow[]): readonly St
   });
 }
 
-export function buildStatesCsv(rows: readonly StateCsvRow[]): Buffer {
+export function buildStatesCsv(rows: readonly StateCsvRow[], stockColumn: StateStockColumn): Buffer {
   if (rows.length === 0) {
     throw new Error("buildStatesCsv: žiadne riadky na zápis — CSV sa nesmie nahrať prázdne");
   }
+  const header = stateHeader(stockColumn);
   const deduped = dedupeStateRowsByCode(rows);
   const lines = [
-    rowToLine(STATE_HEADER),
+    rowToLine(header),
     ...deduped.map((r) => {
       const text = STATE_AVAILABILITY_TEXT[r.status];
       return dataRowToLine([r.code, r.pairCode, STATE_VISIBILITY[r.status], "0", text, text]);

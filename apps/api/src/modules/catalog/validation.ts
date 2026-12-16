@@ -1,10 +1,14 @@
 // Brána prijatia snapshotu. Čistá funkcia bez I/O — presne preto sa dá otestovať
 // jedným prípadom na každé historické zlyhanie (#277, #281, #286).
 
+import { STOCK_WAREHOUSE_PREFIX, stockWarehousesFromColumns } from "./map-row.js";
+
 /**
  * Stĺpce, bez ktorých sa export nedá spracovať. Zoznam je zámerne krátky: pokrýva
  * identitu, cenu s menou, sklad a dostupnosť. Chýbajúci `supplier` bol príčinou
  * #281 — plnohodnotný export bez tohto stĺpca prešiel, lebo sa stĺpce nekontrolovali.
+ * `stock` platí pre e-shop s jedným skladom; export e-shopu s viacerými skladmi
+ * ho nemá a namiesto neho nesie aspoň jeden `stock:<sklad>` (`judgeSnapshot`).
  */
 // `readonly` is compile-time only — Object.freeze stops any runtime consumer
 // from mutating this shared array and changing the gate's behaviour process-wide.
@@ -72,6 +76,11 @@ export interface SnapshotCandidate {
   // nikdy na samotné rozhodnutie o verdikte.
   readonly unusableReasonCounts?: Readonly<Record<string, number>>;
   readonly previousAccepted: { readonly rowCount: number } | null;
+  // Sklad dodávateľov nastavený v appke (`supplier_warehouse_settings`); `null`/
+  // chýba = nenastavený. V exporte s viacerými skladmi musí mať svoj stĺpec
+  // `stock:<názov>` — inak bol sklad v Shoptete premenovaný a spätný zápis by
+  // nevedel, kam zapisovať.
+  readonly supplierWarehouse?: string | null;
 }
 
 export type SnapshotJudgement =
@@ -97,6 +106,7 @@ function candidateIsValid(candidate: SnapshotCandidate): boolean {
   if (!isFiniteNumber(candidate.byteSize)) return false;
   if (!isFiniteNumber(candidate.malformedRowCount)) return false;
   if (!isFiniteNumber(candidate.usableRecordCount)) return false;
+  if (candidate.supplierWarehouse != null && typeof candidate.supplierWarehouse !== "string") return false;
   // `!=` (nie `!==`) zámerne — `previousAccepted: undefined` (pole úplne chýba
   // za behu, alebo ho stratí JSON round-trip) sa má správať rovnako ako `null`
   // (prvý import), nikdy nedereferencovať `.rowCount` na `undefined`. Rovnaká
@@ -193,9 +203,24 @@ export function judgeSnapshot(
     );
   }
 
-  const missing = REQUIRED_COLUMNS.filter((column) => !candidate.columns.includes(column));
+  // Tvar exportu sa smie zmeniť medzi importmi (jeden sklad ↔ viac skladov) —
+  // porovnáva sa len počet riadkov s posledným prijatým, nikdy stĺpce.
+  const warehouses = stockWarehousesFromColumns(candidate.columns);
+  const missing = REQUIRED_COLUMNS.filter(
+    (column) => !candidate.columns.includes(column) && !(column === "stock" && warehouses !== null),
+  );
   if (missing.length > 0) {
-    return rejected(`V exporte chýbajú povinné stĺpce: ${missing.join(", ")}.`);
+    const stockVeta = missing.includes("stock")
+      ? ` Zásoba musí byť v stĺpci stock alebo aspoň v jednom stĺpci ${STOCK_WAREHOUSE_PREFIX}<názov skladu>.`
+      : "";
+    return rejected(`V exporte chýbajú povinné stĺpce: ${missing.join(", ")}.${stockVeta}`);
+  }
+
+  const supplierWarehouse = candidate.supplierWarehouse ?? null;
+  if (warehouses !== null && supplierWarehouse !== null && !warehouses.includes(supplierWarehouse)) {
+    return rejected(
+      `V exporte chýba stĺpec ${STOCK_WAREHOUSE_PREFIX}${supplierWarehouse} pre sklad dodávateľov nastavený v appke (sklady v exporte: ${warehouses.join(", ")}). Ak bol sklad v Shoptete premenovaný, opravte názov skladu dodávateľov v appke (Párovanie → Sklad dodávateľov).`,
+    );
   }
 
   if (candidate.malformedRowCount > 0) {

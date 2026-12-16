@@ -11,6 +11,7 @@ import { listPairingVariantLinks, setPairingVariantLink } from "../modules/pairi
 import { SearchClient } from "../modules/pairing-search/client.js";
 import { createLiveSupplierInfoFetcher } from "../modules/pairing-search/live-detail-info.js";
 import { isStateWritebackEnabled, setStateWritebackEnabled } from "../modules/shoptet-writeback/state-writeback-settings.js";
+import { getSupplierWarehouseName, lastAcceptedStockShape, saveSupplierWarehouseName } from "../modules/shoptet-writeback/supplier-warehouse.js";
 import { requireRole, requireUser, type AppBindings } from "./middleware.js";
 import { requireSameOrigin } from "./origin-check.js";
 
@@ -56,6 +57,9 @@ const pairingDecisionBody = z.discriminatedUnion("status", [
 ]);
 
 const setStateWritebackEnabledBody = z.object({ enabled: z.boolean() });
+
+// Sklad dodávateľov: presný názov skladu zo Shoptetu, `null`/"" = zrušiť.
+const setSupplierWarehouseBody = z.object({ name: z.string().max(200).nullable() });
 
 // issue 422 — rovnaká http(s)+formula-injection validácia ako ukladaná
 // dodávateľská linka (`supplierLinkUrlBody`, zdieľané) — tu len na ČÍTANIE
@@ -120,6 +124,38 @@ export function registerPairingReviewRoutes(app: Hono<AppBindings>, db: Database
       });
       log.info({ actorUserId: user.userId, enabled }, "Párovanie: Štart/Stop stavového writebacku");
       return c.json({ ok: true as const, enabled });
+    },
+  );
+
+  // Sklad dodávateľov pre stavový writeback pri e-shope s viacerými skladmi.
+  // Literálna 2-segmentová cesta, rovnaké miesto/dôvod ako `state-writeback-enabled`
+  // vyššie (registrovaná PRED `:productKey`). GET vracia aj sklady z posledného
+  // prijatého exportu, aby človek vybral presný názov.
+  app.get("/api/pairing-review/supplier-warehouse", requireUser(db), async (c) => {
+    const [name, shape] = await Promise.all([getSupplierWarehouseName(db), lastAcceptedStockShape(db)]);
+    return c.json({ name, exportShape: shape.kind, exportWarehouses: shape.kind === "multi" ? shape.warehouses : [] });
+  });
+
+  app.put(
+    "/api/pairing-review/supplier-warehouse",
+    requireSameOrigin(),
+    requireUser(db),
+    requireRole("admin", "manazer"),
+    zValidator("json", setSupplierWarehouseBody),
+    async (c) => {
+      const user = c.get("user");
+      const now = new Date();
+      const result = await saveSupplierWarehouseName(db, c.req.valid("json").name, now);
+      if (!result.ok) return c.json({ error: result.error }, 400);
+      await record(db, {
+        at: now,
+        actorUserId: user.userId,
+        action: "supplier_warehouse.name.set",
+        entity: "supplier_warehouse_settings",
+        data: { name: result.name },
+      });
+      log.info({ actorUserId: user.userId, name: result.name }, "Párovanie: sklad dodávateľov nastavený");
+      return c.json({ ok: true as const, name: result.name });
     },
   );
 

@@ -402,3 +402,16 @@ paths:
   nezrozumiteľnom „locator.fill: Timeout". Predpona správy prežije IPC z dieťa
   procesu. Fixtúra: `startShoptetFixture({ blocked: true })`. Plné pravidlá:
   `.claude/rules/shoptet-http.md`.
+- **Dva sklady: stavový zápis NIKDY nepíše `stock`, keď posledný prijatý export
+  má stĺpce `stock:<sklad>`** (testovací Shoptet 14. 12. 2026: starý `stock` pri
+  importe ide do PREDVOLENÉHO skladu = predajne). `resolveStateStockColumn`
+  (`supplier-warehouse.ts`) rozhoduje z `catalog_snapshot.stock_warehouses`
+  posledného prijatého (poradie `coalesce(last_confirmed_at, fetched_at)`) a
+  z nastavenia `supplier_warehouse_settings.name` (Párovanie → Sklad
+  dodávateľov, `GET/PUT /api/pairing-review/supplier-warehouse`): jeden sklad →
+  `stock`; viac skladov + nastavený sklad, ktorý export má → `stock:<sklad>`;
+  inak (aj bez prijatého exportu) beh vráti `stopped`, NIČ nenahrá, založí kartu
+  `sklad_dodavatelov` a `shoptetWritebackJob` vyhodí (`job_run` = failure).
+  Linkový ani restock import skladový stĺpec nemajú — `csv.ts` to overí pri
+  načítaní modulu (`assertNoStockColumn`). Nový zápis do Shoptetu so zásobou
+  musí ísť cez `resolveStateStockColumn`, nikdy s pevným `stock`.

@@ -2,9 +2,9 @@ import { inArray, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { orderLines, orders, variants } from "../../db/schema.js";
 import { log } from "../../logger.js";
+import { decodeShoptetExport } from "../catalog/csv.js";
 import type { SkippedOrderItem } from "./skipped-upozornenia.js";
 import {
-  decodeCp1250,
   EMPTY_ORDER_LEVEL_EXTRA,
   extractOrderLevelExtra,
   mapOrderRow,
@@ -104,7 +104,7 @@ export function parseOrdersExport(body: Buffer): ParsedOrdersExport {
 
   try {
     let isHeaderRow = true;
-    for (const values of parseDelimited(decodeCp1250(body))) {
+    for (const values of parseDelimited(decodeShoptetExport(body))) {
       if (isHeaderRow) {
         columns = values;
         isHeaderRow = false;

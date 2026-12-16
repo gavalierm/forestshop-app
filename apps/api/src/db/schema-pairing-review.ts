@@ -165,6 +165,17 @@ export const pairingStateWritebackSettings = pgTable("pairing_state_writeback_se
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 });
 
+// Sklad dodávateľov v Shoptete (e-shop s viacerými skladmi): presný názov
+// skladu, do ktorého smie spätný zápis stavov zapisovať zásobu
+// (`stock:<názov>`). Singleton `id = default` bez migračného seedu, chýbajúci
+// riadok alebo `name = null` = nenastavené (fail-closed: pri viacerých
+// skladoch sa stavy nezapíšu, `shoptet-writeback/supplier-warehouse.ts`).
+export const supplierWarehouseSettings = pgTable("supplier_warehouse_settings", {
+  id: text("id").primaryKey(),
+  name: text("name"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+});
+
 export const pairingDecisions = pgTable(
   "pairing_decision",
   {

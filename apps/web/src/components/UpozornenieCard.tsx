@@ -46,6 +46,8 @@ const TYPE_LABELS: Readonly<Record<UpozornenieRow["type"], string>> = {
   shoptet_blokovanie: "Shoptet blokuje server",
   // issue 611: odmietnutý zoznam produktov alebo vynechané položky objednávok.
   import_shoptet: "Import zo Shoptetu",
+  // E-shop má viac skladov, appka nevie, ktorý je sklad dodávateľov — zápis stavov stojí.
+  sklad_dodavatelov: "Sklad dodávateľov",
 };
 
 // Code review (issue 269, druhé kolo, finding 10): štítok odkazu sa odvodzuje
@@ -70,6 +72,8 @@ const LINK_LABELS: Readonly<Partial<Record<UpozornenieRow["type"], string>>> = {
   objednavka_visi: "Otvoriť objednávku v Shoptete",
   // issue 598: odkaz vedie na obrazovku Vypredané → Skladom (`/?tab=restock`).
   shoptet_blokovanie: "Otvoriť Vypredané → Skladom",
+  // Odkaz vedie na nastavenie skladu dodávateľov (Párovanie, `/?tab=pairing-review`).
+  sklad_dodavatelov: "Nastaviť sklad dodávateľov",
 };
 const DEFAULT_LINK_LABEL = "Otvoriť odkaz";
 

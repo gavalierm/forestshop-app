@@ -50,7 +50,12 @@ export interface VariantRecord {
   readonly actionUntil: string | null;
   readonly percentVat: string | null;
   readonly includingVat: boolean | null;
+  // Súčet všetkých skladov (tak počíta aj e-shop); pri jednom stĺpci `stock`
+  // jeho hodnota. Môže byť záporný (nároky v Shoptete znižujú zásobu pod nulu).
   readonly stock: number;
+  // Zásoba po skladoch `{názov skladu: kusy}` z exportu so stĺpcami
+  // `stock:<sklad>`; `null` pri exporte s jediným stĺpcom `stock`.
+  readonly stockByWarehouse: Readonly<Record<string, number>> | null;
   readonly availabilityInStockText: string;
   readonly availabilityOutOfStockText: string;
   readonly availabilityText: string;
@@ -94,6 +99,28 @@ const STOCK_MAX = 2_147_483_647;
 // Striktne celé číslo — `Number.parseInt` by inak ticho prijal "12abc" ako 12
 // alebo "3.9" ako 3, bez akejkoľvek anomálie.
 const STRICT_INTEGER_RE = /^-?\d+$/;
+
+// E-shop s viacerými skladmi (overené na testovacom Shoptete 14. 12. 2026)
+// exportuje namiesto `stock` stĺpec `stock:<presný názov skladu>` pre každý
+// sklad (diakritika aj medzery ostávajú, premenovanie skladu premenuje stĺpec).
+export const STOCK_WAREHOUSE_PREFIX = "stock:";
+
+/** Názvy skladov zo stĺpcov `stock:<sklad>` v poradí exportu; `null` = export
+ *  nemá ani jeden (tvar s jediným stĺpcom `stock`). `stockLocation:*` sem
+ *  nepatrí — predpona je presne `stock:`. */
+export function stockWarehousesFromColumns(columns: readonly string[]): string[] | null {
+  const names = new Set<string>();
+  for (const column of columns) {
+    if (column.startsWith(STOCK_WAREHOUSE_PREFIX) && column.length > STOCK_WAREHOUSE_PREFIX.length) {
+      names.add(column.slice(STOCK_WAREHOUSE_PREFIX.length));
+    }
+  }
+  return names.size > 0 ? [...names] : null;
+}
+
+function inStockRange(value: number): boolean {
+  return value >= STOCK_MIN && value <= STOCK_MAX;
+}
 
 const AMOUNT_FIELDS = ["price", "standardPrice", "purchasePrice", "actionPrice"] as const;
 
@@ -160,18 +187,36 @@ export function mapRow(row: Readonly<Record<string, string>>): {
 
   const percentVat = money("percentVat", PERCENT_VAT_MAX_INTEGER_DIGITS);
 
-  const rawStock = (row["stock"] ?? "").trim();
+  // Prázdna bunka = 0, záporné číslo je platná zásoba (nároky), nie anomália.
+  const parseStockCell = (raw: string, warehouse: string | null): number => {
+    const trimmed = raw.trim();
+    if (trimmed === "") return 0;
+    const parsed = STRICT_INTEGER_RE.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN;
+    if (Number.isNaN(parsed) || !inStockRange(parsed)) {
+      issues.push({ kind: "invalid_stock", code, detail: warehouse === null ? { raw: trimmed } : { raw: trimmed, warehouse } });
+      return 0;
+    }
+    return parsed;
+  };
+
+  const warehouses = stockWarehousesFromColumns(Object.keys(row));
   let stock = 0;
-  if (rawStock !== "") {
-    if (!STRICT_INTEGER_RE.test(rawStock)) {
-      issues.push({ kind: "invalid_stock", code, detail: { raw: rawStock } });
+  let stockByWarehouse: Record<string, number> | null = null;
+  if (warehouses === null) {
+    stock = parseStockCell(row["stock"] ?? "", null);
+  } else {
+    stockByWarehouse = {};
+    let sum = 0;
+    for (const warehouse of warehouses) {
+      const value = parseStockCell(row[STOCK_WAREHOUSE_PREFIX + warehouse] ?? "", warehouse);
+      stockByWarehouse[warehouse] = value;
+      sum += value;
+    }
+    // Súčet sa ukladá do `integer` stĺpca — mimo int4 by INSERT zhodil celý import.
+    if (inStockRange(sum)) {
+      stock = sum;
     } else {
-      const parsed = Number.parseInt(rawStock, 10);
-      if (parsed < STOCK_MIN || parsed > STOCK_MAX) {
-        issues.push({ kind: "invalid_stock", code, detail: { raw: rawStock } });
-      } else {
-        stock = parsed;
-      }
+      issues.push({ kind: "invalid_stock", code, detail: { raw: String(sum), warehouse: "súčet skladov" } });
     }
   }
 
@@ -205,6 +250,7 @@ export function mapRow(row: Readonly<Record<string, string>>): {
       percentVat,
       includingVat: (row["includingVat"] ?? "") === "" ? null : (row["includingVat"] ?? "") === "1",
       stock,
+      stockByWarehouse,
       availabilityInStockText: inStockText,
       availabilityOutOfStockText: outOfStockText,
       availabilityText: effectiveAvailabilityText(availability),

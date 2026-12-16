@@ -23,6 +23,8 @@ const TYPE_LABELS: Readonly<Record<ResolvedUpozornenieRow["type"], string>> = {
   shoptet_blokovanie: "Shoptet blokuje server",
   // issue 611: odmietnutý zoznam produktov alebo vynechané položky objednávok.
   import_shoptet: "Import zo Shoptetu",
+  // E-shop má viac skladov, appka nevie, ktorý je sklad dodávateľov — zápis stavov stojí.
+  sklad_dodavatelov: "Sklad dodávateľov",
 };
 
 export function UpozorneniaResolvedList({

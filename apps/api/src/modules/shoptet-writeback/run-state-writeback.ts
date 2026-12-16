@@ -4,9 +4,13 @@ import type { ShoptetImportConfig } from "./config.js";
 import { markStateSynced } from "./mark-state-synced.js";
 import { runShoptetImportIsolated, type ShoptetImportOutcome } from "./playwright-import.js";
 import { selectChangedStateDecisions } from "./select-states.js";
+import { raiseSupplierWarehouseCard, resolveStateStockColumn, resolveSupplierWarehouseCard } from "./supplier-warehouse.js";
 
 export type StateWritebackRunResult =
   | { readonly status: "nothing_changed" }
+  // E-shop má viac skladov a sklad dodávateľov nie je známy — nič sa nenahralo,
+  // karta je v Upozorneniach, `shoptetWritebackJob` zapíše `job_run` ako zlyhanie.
+  | { readonly status: "stopped"; readonly reason: string }
   | { readonly status: "ok"; readonly productCount: number; readonly rowCount: number }
   | {
       readonly status: "failed";
@@ -39,14 +43,27 @@ export async function runShoptetStateWriteback(
   config: ShoptetImportConfig,
   now: Date,
 ): Promise<StateWritebackRunResult> {
+  // Skladový stĺpec sa rozhoduje PRED výberom riadkov: pri viacerých skladoch
+  // bez známeho skladu dodávateľov sa nenahrá nič (`stock` by vynuloval
+  // predajňu) a karta to oznámi hneď, nie až pri prvom rozhodnutí. Ako
+  // zlyhanie (`stopped`) sa beh hlási len vtedy, keď naozaj čaká zápis —
+  // bez čakajúcich rozhodnutí by Plánovač inak hlásil chybu každú hodinu.
+  const stockColumn = await resolveStateStockColumn(db);
+  if (stockColumn.ok) {
+    await resolveSupplierWarehouseCard(db, now);
+  } else {
+    await raiseSupplierWarehouseCard(db, stockColumn.reason, now);
+  }
+
   const { productKeys, rows } = await selectChangedStateDecisions(db);
   if (rows.length === 0) return { status: "nothing_changed" };
+  if (!stockColumn.ok) return { status: "stopped", reason: stockColumn.reason };
 
   // `dedupeStateRowsByCode` sa volá TU (nie len vnútri `buildStatesCsv`),
   // aby `expectedRows` (Log-overenie výsledku importu, `log-attribution.ts`)
   // sedelo s tým, čo `buildStatesCsv` skutočne zapíše — jeden zdroj pravdy.
   const deduped = dedupeStateRowsByCode(rows);
-  const csv = buildStatesCsv(rows);
+  const csv = buildStatesCsv(rows, stockColumn.column);
   let outcome: ShoptetImportOutcome;
   try {
     outcome = await runShoptetImportIsolated({ config, csv, expectedRows: deduped.length });

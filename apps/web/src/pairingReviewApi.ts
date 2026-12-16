@@ -222,3 +222,31 @@ export async function fetchLiveSupplierInfo(url: string): Promise<LiveSupplierIn
     return EMPTY_LIVE_SUPPLIER_INFO;
   }
 }
+
+// Sklad dodávateľov pri e-shope s viacerými skladmi — zrkadlí
+// `GET/PUT /api/pairing-review/supplier-warehouse`. `exportWarehouses` = sklady
+// zo stĺpcov `stock:<sklad>` posledného prijatého exportu (prázdne pri jednom
+// sklade alebo bez prijatého exportu).
+const supplierWarehouseSchema = z.object({
+  name: z.string().nullable(),
+  exportShape: z.enum(["none", "single", "multi"]),
+  exportWarehouses: z.array(z.string()),
+});
+export type SupplierWarehouseSetting = z.infer<typeof supplierWarehouseSchema>;
+
+export async function fetchSupplierWarehouse(): Promise<SupplierWarehouseSetting> {
+  const response = await fetch("/api/pairing-review/supplier-warehouse");
+  return supplierWarehouseSchema.parse(await readJson(response, "Nastavenie skladu dodávateľov sa nepodarilo načítať"));
+}
+
+const saveSupplierWarehouseSchema = z.object({ ok: z.literal(true), name: z.string().nullable() });
+
+/** Prázdny reťazec zruší nastavenie. Server odmietne názov, ktorý posledný export s viacerými skladmi nemá (400 s vetou v `error`). */
+export async function saveSupplierWarehouse(name: string): Promise<string | null> {
+  const response = await fetch("/api/pairing-review/supplier-warehouse", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  return saveSupplierWarehouseSchema.parse(await readJson(response, "Uloženie skladu dodávateľov sa nepodarilo")).name;
+}

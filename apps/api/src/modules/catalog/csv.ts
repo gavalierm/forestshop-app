@@ -7,6 +7,23 @@ export function decodeCp1250(body: Buffer): string {
   return new TextDecoder("windows-1250").decode(body);
 }
 
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
+/**
+ * Jediný dekodér exportov zo Shoptetu (katalóg aj objednávky). Export s dvoma
+ * skladmi prišiel z testovacieho e-shopu (14. 12. 2026) v UTF-8 S BOM, doterajší
+ * živý export je cp1250 bez BOM. BOM na začiatku → UTF-8 bez BOM, inak cp1250.
+ * Bez tejto vetvy by sa BOM dekódoval ako „ď»ż" pred prvým stĺpcom a brána by
+ * odmietla export pre chýbajúci `code`. `fatal`: poškodené UTF-8 sa nesmie ticho
+ * zmeniť na náhradné znaky — volajúci výnimku chytá a export odmietne.
+ */
+export function decodeShoptetExport(body: Buffer): string {
+  if (body.subarray(0, UTF8_BOM.length).equals(UTF8_BOM)) {
+    return new TextDecoder("utf-8", { fatal: true }).decode(body.subarray(UTF8_BOM.length));
+  }
+  return decodeCp1250(body);
+}
+
 export function* parseDelimited(text: string, delimiter = ";"): Generator<string[]> {
   let field = "";
   let row: string[] = [];
@@ -101,7 +118,7 @@ function toRecord(
 }
 
 export function parseShoptetCsv(body: Buffer): ShoptetCsv {
-  const text = decodeCp1250(body);
+  const text = decodeShoptetExport(body);
   const first = parseDelimited(text).next();
   const columns: readonly string[] = first.done === true ? [] : first.value;
 
