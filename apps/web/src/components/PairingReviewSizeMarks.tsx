@@ -15,10 +15,14 @@ function stockText(size: PairingSizeMark): string {
     .join(" · ");
 }
 
+// Veľkosť produktu s rozhodnutím Párovania automatika nemení — riadi ju rozhodnutie.
+const DECISION_TEXT = { unavailable: "Dodávateľ nemá skladom", discontinued: "Predaj skončil" } as const;
+
 function statusText(size: PairingSizeMark): string {
   if (size.saleEnded) return "🚫 Predaj skončil";
   if (size.markPending) return "✋ Dodávateľ nemá (čaká na zápis do Shoptetu)";
-  if (size.marked) return "✋ Dodávateľ nemá";
+  if (size.marked) return size.markedInShoptet ? "✋ Vypnutá v Shoptete" : "✋ Dodávateľ nemá";
+  if (size.productDecision !== null) return `riadi rozhodnutie produktu „${DECISION_TEXT[size.productDecision]}“`;
   return "automatika";
 }
 

@@ -73,12 +73,14 @@ export async function syncShopLegacyStockCard(
     ].join("\n"),
     link: null,
     dedupKey: SHOP_LEGACY_STOCK_DEDUP_KEY,
+    skipIfResolvedSame: true,
     now,
   });
   return codes;
 }
 
-/** Karta „Na predajni sú evidované kusy, over to" (znova-ohlásiteľná, obnoví sa pri každom behu). */
+/** Karta „Na predajni sú evidované kusy, over to" (obnoví sa pri každom behu; vybavenú človekom
+ * založí znova len zmena veľkostí alebo kusov, `skipIfResolvedSame`). */
 export async function raiseSaleEndedShopStockCards(db: Database, pending: readonly SaleEndedShopStock[], now: Date): Promise<void> {
   for (const product of pending) {
     const sizes = product.sizes.map((s) => `${s.label}: ${s.pieces === null ? "kusy v predajni neznáme" : `${String(s.pieces)} ks`}`).join(", ");
@@ -93,6 +95,7 @@ export async function raiseSaleEndedShopStockCards(db: Database, pending: readon
       ].join("\n"),
       link: "/?tab=pairing-review",
       dedupKey: `${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}${product.productKey}`,
+      skipIfResolvedSame: true,
       now,
     });
   }

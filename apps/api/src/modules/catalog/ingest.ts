@@ -4,6 +4,7 @@ import type { Database } from "../../db/client.js";
 import { catalogSnapshots, ingestIssues, products, variants } from "../../db/schema.js";
 import { log } from "../../logger.js";
 import { applyManualOff, findStockChanges, manualOffWatch } from "../restock/manual-off.js";
+import { isRestockEnabled } from "../restock/run.js";
 import { syncShopLegacyStockCard } from "../shoptet-writeback/sale-ended-shop-stock.js";
 import { getSupplierWarehouseName } from "../shoptet-writeback/supplier-warehouse.js";
 import { decodeShoptetExport, parseDelimited } from "./csv.js";
@@ -422,9 +423,9 @@ export async function ingestCatalog(
 
       // Ručne vypnutá veľkosť (rozhodnutie majiteľa 3. 12. 2026): značka + karta na Upozorneniach,
       // zrušenie značky pri návrate do predaja/ukončení a jednorazové východisko
-      // pri prvom importe po nasadení — v tej istej transakcii, PO označení
-      // chýbajúcich variantov (východisko ich vynecháva).
-      const manualOff = await applyManualOff(tx, stockChanges, options.now, stockWatch);
+      // pri prvom importe po zapnutí automatiky — v tej istej transakcii, PO
+      // označení chýbajúcich variantov (východisko ich vynecháva).
+      const manualOff = await applyManualOff(tx, stockChanges, options.now, stockWatch, await isRestockEnabled(tx));
       // Staré 999999 v sklade predajne po pridaní skladu: jedna karta, zatvorí sa sama.
       const shopLegacyStock = await syncShopLegacyStockCard(tx, records, supplierWarehouse, options.now);
 

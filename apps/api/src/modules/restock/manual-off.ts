@@ -39,7 +39,8 @@
 // Neoznačuje sa nič, čo automatika aj tak nemení (`automationScope`,
 // `restock/queries.ts`). Veľkosti vypnuté PRED nasadením (pokles zásoby už
 // nikto nezachytí) rieši jednorazové východisko `applyManualOffBaseline` —
-// pri viacerých skladoch až nad nastaveným a vyplneným skladom dodávateľov;
+// až pri zapnutej automatike, pri viacerých skladoch až nad nastaveným a
+// vyplneným skladom dodávateľov;
 // kým neprebehne, automatika pri viacerých skladoch nebeží (`restock/run.ts`).
 //
 // Beží VNÚTRI transakcie katalógového importu (`catalog/ingest.ts`), takže
@@ -299,7 +300,8 @@ async function markManualOff(tx: ManualOffExecutor, scope: SQL, now: Date, reaso
  * Volá sa PO zápise variantov a označení chýbajúcich, v tej istej transakcii:
  * označí ručne vypnuté veľkosti z `changes.dropped` a založí/obnoví im kartu;
  * pri prvom importe po nasadení spraví jednorazové východisko
- * (`applyManualOffBaseline`); zruší značku variantom, ktoré sa znova
+ * (`applyManualOffBaseline`, len pri zapnutej automatike `restockEnabled`);
+ * zruší značku variantom, ktoré sa znova
  * predávajú (jeden sklad: `sellable`; viac skladov: `changes.raised`), ktorým
  * skončil predaj veľkosti alebo zmizli, a ich karty zatvorí.
  */
@@ -308,6 +310,7 @@ export async function applyManualOff(
   changes: StockChanges,
   now: Date,
   watch: StockWatch,
+  restockEnabled: boolean,
 ): Promise<{ readonly marked: readonly string[]; readonly baseline: readonly string[] | null; readonly cleared: readonly string[] }> {
   const marked: string[] = [];
   // Pokles zásoby NEVYŽADUJE feed (`feedNotInStock`): feed pre porovnávače sa
@@ -318,7 +321,7 @@ export async function applyManualOff(
   for (const batch of chunk(changes.dropped, BATCH_SIZE)) {
     marked.push(...(await markManualOff(tx, inArray(variants.code, batch), now, "drop", watch.kind !== "warehouse")));
   }
-  const baseline = await applyManualOffBaseline(tx, now, watch);
+  const baseline = await applyManualOffBaseline(tx, now, watch, restockEnabled);
 
   // Iba ukončená VEĽKOSŤ (skrytá veľkosť alebo text „Predaj skončil“,
   // `isSaleEndedVariant`). Nie `discontinued` celé: skrytý produkt (hidden,
@@ -382,8 +385,15 @@ function markWrittenBeforeImport(importStartedAt: Date): SQL {
  * transakcii), nie čas: rollback importu
  * vráti aj riadok, takže východisko sa spraví presne raz, nad prijatým
  * importom.
+ *
+ * Spúšťa sa a spotrebuje LEN pri zapnutej automatike Vypredané → Skladom
+ * (`restockEnabled`): východisko chráni iba pred jej zapnutím. Nasadenie s
+ * vypnutou automatikou tesne pred pridaním skladu dodávateľov by inak prvým
+ * importom s jedným skladom označilo a dalo na karty tisíce veľkostí so
+ * zásobou 0. Kým je vypnutá, východisko čaká na prvý import po zapnutí; bežné
+ * poklesy zásoby (`findStockChanges`) sa rozpoznávajú aj tak.
  */
-async function applyManualOffBaseline(tx: ManualOffExecutor, now: Date, watch: StockWatch): Promise<readonly string[] | null> {
+async function applyManualOffBaseline(tx: ManualOffExecutor, now: Date, watch: StockWatch, restockEnabled: boolean): Promise<readonly string[] | null> {
   if (watch.kind === "none") return null;
   await syncSupplierWarehouseEmptyCard(tx, watch, now);
   if (watch.kind === "warehouse" && watch.empty) {
@@ -392,6 +402,7 @@ async function applyManualOffBaseline(tx: ManualOffExecutor, now: Date, watch: S
     await tx.delete(restockManualOffBaseline).where(eq(restockManualOffBaseline.id, WAREHOUSE_BASELINE_ID));
     return null;
   }
+  if (!restockEnabled) return null;
   const inserted = await tx
     .insert(restockManualOffBaseline)
     .values({ id: watch.kind === "total" ? BASELINE_ID : WAREHOUSE_BASELINE_ID, doneAt: now })
@@ -418,6 +429,7 @@ async function syncSupplierWarehouseEmptyCard(tx: ManualOffExecutor, watch: Excl
     ].join("\n"),
     link: null,
     dedupKey: SUPPLIER_WAREHOUSE_EMPTY_DEDUP_KEY,
+    skipIfResolvedSame: true,
     now,
   });
 }

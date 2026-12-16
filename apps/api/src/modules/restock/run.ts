@@ -314,7 +314,7 @@ async function recordEvents(db: Pick<Database, "insert">, writtenAt: Date, picke
  * berie ako VYPNUTÉ, nikdy ako zapnuté (rovnaká fail-closed disciplína ako
  * `posta-uncollected/settings.ts`: chýbajúci dôkaz nikdy neznamená „zapisuj
  * do e-shopu"). */
-export async function isRestockEnabled(db: Database): Promise<boolean> {
+export async function isRestockEnabled(db: Pick<Database, "select">): Promise<boolean> {
   const [row] = await db
     .select({ enabled: restockSettings.enabled })
     .from(restockSettings)

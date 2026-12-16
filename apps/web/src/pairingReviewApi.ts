@@ -210,9 +210,11 @@ const sizeMarkSchema = z.object({
   sizeLabel: z.string().nullable(),
   marked: z.boolean(),
   markPending: z.boolean(),
+  markedInShoptet: z.boolean(),
   saleEnded: z.boolean(),
   stockByWarehouse: z.record(z.string(), z.number()).nullable(),
   stock: z.number(),
+  productDecision: z.enum(["unavailable", "discontinued"]).nullable(),
 });
 export type PairingSizeMark = z.infer<typeof sizeMarkSchema>;
 const sizeMarksSchema = z.object({ sizes: z.array(sizeMarkSchema) });

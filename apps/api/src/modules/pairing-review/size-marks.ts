@@ -1,6 +1,6 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
-import { variants } from "../../db/schema.js";
+import { pairingDecisions, variants } from "../../db/schema.js";
 import { record } from "../audit/service.js";
 import { isSaleEndedVariant } from "../shop-availability/states.js";
 import { clearSizeMark } from "../upozornenia/service.js";
@@ -21,14 +21,22 @@ export interface SizeMarkRow {
   readonly marked: boolean;
   /** Značka z tlačidla, ktorú stavový zápis do Shoptetu ešte neposlal. */
   readonly markPending: boolean;
+  /** Značka z ručného vypnutia v Shoptete (import, `restock/manual-off.ts`), nie z tlačidla:
+   * import ju zapíše so `manual_off_synced_at` = `manual_off_at`. */
+  readonly markedInShoptet: boolean;
   /** Predaj veľkosti skončil — automatika ani tlačidlo ju nemenia. */
   readonly saleEnded: boolean;
   /** Kusy po skladoch z posledného importu (`null` = jeden sklad). */
   readonly stockByWarehouse: Readonly<Record<string, number>> | null;
   readonly stock: number;
+  /** Rozhodnutie produktu „Dodávateľ nemá skladom“ / „Predaj skončil“ — veľkosť
+   * potom riadi ono, nie automatika (`restock/queries.ts`'s `automationScope`). */
+  readonly productDecision: "unavailable" | "discontinued" | null;
 }
 
 export async function listSizeMarks(db: Database, productKey: string): Promise<readonly SizeMarkRow[]> {
+  const [decision] = await db.select({ status: pairingDecisions.status }).from(pairingDecisions).where(eq(pairingDecisions.productKey, productKey));
+  const productDecision = decision?.status === "unavailable" || decision?.status === "discontinued" ? decision.status : null;
   const rows = await db
     .select({
       code: variants.code,
@@ -50,9 +58,11 @@ export async function listSizeMarks(db: Database, productKey: string): Promise<r
     sizeLabel: r.sizeLabel,
     marked: r.manualOffAt !== null,
     markPending: r.manualOffAt !== null && (r.manualOffSyncedAt === null || r.manualOffSyncedAt < r.manualOffAt),
+    markedInShoptet: r.manualOffAt !== null && r.manualOffSyncedAt !== null && r.manualOffSyncedAt.getTime() === r.manualOffAt.getTime(),
     saleEnded: isSaleEndedVariant(r),
     stockByWarehouse: r.stockByWarehouse,
     stock: r.stock,
+    productDecision,
   }));
 }
 

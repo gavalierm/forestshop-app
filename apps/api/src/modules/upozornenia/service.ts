@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { pairingDecisions, upozornenie, variants } from "../../db/schema.js";
 import { record } from "../audit/service.js";
@@ -24,6 +24,12 @@ export interface UpsertUpozornenieInput {
   readonly dedupKey?: string | null;
   readonly dueAt?: Date | null;
   readonly createdByUserId?: string | null;
+  // Karta, ktorú človek vybavil, sa so zhodným obsahom (`details`) nezakladá
+  // znova — len karty obnovované pri každom behe, ktoré inak nemajú kedy
+  // „pominúť“ (kusy v predajni, prázdny sklad dodávateľov, staré 999999).
+  // Zmenený obsah kartu založí znova. Predvolene vypnuté (ostatné typy sa
+  // zakladajú znova vždy).
+  readonly skipIfResolvedSame?: boolean;
   readonly now: Date;
 }
 
@@ -54,6 +60,17 @@ export interface UpozornenieWriteResult {
 // vždy nový riadok, presne ako predtým.
 export async function upsertUpozornenie(db: UpozornenieExecutor, input: UpsertUpozornenieInput): Promise<UpozornenieWriteResult> {
   const dedupKey = input.dedupKey ?? null;
+  if (input.skipIfResolvedSame === true && dedupKey !== null) {
+    // Posledná karta s týmto kľúčom: vybavená človekom (`resolvedByUserId`,
+    // nie systémom) so zhodným obsahom = nič nové. Otvorená karta sa obnoví ako vždy.
+    const [last] = await db
+      .select({ id: upozornenie.id, details: upozornenie.details, resolvedAt: upozornenie.resolvedAt, resolvedByUserId: upozornenie.resolvedByUserId })
+      .from(upozornenie)
+      .where(eq(upozornenie.dedupKey, dedupKey))
+      .orderBy(desc(upozornenie.createdAt))
+      .limit(1);
+    if (last !== undefined && last.resolvedAt !== null && last.resolvedByUserId !== null && last.details === (input.details ?? "")) return { id: last.id };
+  }
   const [row] = await db
     .insert(upozornenie)
     .values({
