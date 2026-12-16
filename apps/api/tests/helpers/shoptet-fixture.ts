@@ -85,6 +85,8 @@ export interface ShoptetFixture {
    * ktorého CSV obsahuje `code`, dopadne `partial`; keď kód v CSV nie je
    * (oprava ho odfiltrovala), import prejde normálne. */
   failImportWhenCsvContainsCode(code: string): void;
+  /** Text každého nahraného CSV v poradí nahrania (s BOM) — na overenie hlavičky. */
+  readonly uploadedCsvs: () => readonly string[];
   close(): Promise<void>;
 }
 
@@ -146,6 +148,7 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
   let outcome: FixtureOutcomeMode = "success";
   let failNextImportForm = false; // issue 387 E7 — one-shot, see failNextImportFormOnce() below
   let rejectCodeInCsv: string | null = null; // issue 465 — see failImportWhenCsvContainsCode() below
+  const uploaded: string[] = [];
 
   if (options.blocked === true) {
     const blockPage = readFileSync(new URL("../../src/modules/shoptet-http/fixtures/shoptet-block-page.html", import.meta.url), "utf8");
@@ -211,6 +214,7 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
     const body = await c.req.parseBody();
     const file = body["file"];
     const text = file instanceof File ? await file.text() : "";
+    uploaded.push(text);
     const rowCount = countCsvDataRows(text);
     const id = nextId;
     nextId += 1;
@@ -232,7 +236,7 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
   });
 
   const server = await new Promise<import("node:http").Server>((resolve) => {
-    const s = serve({ fetch: app.fetch, port: 0 }, () => {
+    const s = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, () => {
       resolve(s as unknown as import("node:http").Server);
     });
   });
@@ -265,6 +269,7 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
     failImportWhenCsvContainsCode: (code) => {
       rejectCodeInCsv = code;
     },
+    uploadedCsvs: () => [...uploaded],
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((err) => {

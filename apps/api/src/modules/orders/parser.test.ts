@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { decodeShoptetExport } from "../catalog/csv.js";
 import {
-  decodeCp1250,
   extractOrderIdsFromXml,
   mapOrderRow,
   normalizeStatusName,
@@ -21,9 +21,9 @@ const XML_FIXTURE = readFileSync(
   "utf-8",
 );
 
-describe("decodeCp1250 + parseDelimited", () => {
+describe("decodeShoptetExport + parseDelimited", () => {
   it("dekóduje windows-1250 diakritiku správne", () => {
-    const text = decodeCp1250(Buffer.from([0x8a, 0x69, 0x6c, 0x74, 0x6f, 0x76, 0x6b, 0x61])); // "Šiltovka"
+    const text = decodeShoptetExport(Buffer.from([0x8a, 0x69, 0x6c, 0x74, 0x6f, 0x76, 0x6b, 0x61])); // "Šiltovka"
     expect(text).toBe("Šiltovka");
   });
 

@@ -85,7 +85,7 @@ describe("buildRestockCsv", () => {
 // `internalNote`, takže existujúce dodávateľské odkazy ostávajú nedotknuté.
 describe("buildStatesCsv", () => {
   it("má stavovú hlavičku (disjunktnú od linkového CSV) + BOM + CRLF + ';' oddeľovač", () => {
-    const csv = buildStatesCsv([{ code: "123/S", pairCode: "456", status: "unavailable" }]);
+    const csv = buildStatesCsv([{ code: "123/S", pairCode: "456", status: "unavailable" }], "stock");
     const text = csv.toString("utf8");
     expect(text.charCodeAt(0)).toBe(0xfeff);
     const lines = text.slice(1).split("\r\n");
@@ -95,25 +95,25 @@ describe("buildStatesCsv", () => {
   });
 
   it("mapuje 'unavailable' na visible/0/Vypredané (oba dostupnostné texty rovnaké)", () => {
-    const csv = buildStatesCsv([{ code: "A", pairCode: "", status: "unavailable" }]);
+    const csv = buildStatesCsv([{ code: "A", pairCode: "", status: "unavailable" }], "stock");
     const rows = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
     expect(rows[1]).toBe("A;;visible;0;Vypredané;Vypredané");
   });
 
   it("mapuje 'discontinued' na detailOnly/0/Predaj výrobku skončil (oba texty rovnaké)", () => {
-    const csv = buildStatesCsv([{ code: "B", pairCode: "77", status: "discontinued" }]);
+    const csv = buildStatesCsv([{ code: "B", pairCode: "77", status: "discontinued" }], "stock");
     const rows = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
     expect(rows[1]).toBe("B;77;detailOnly;0;Predaj výrobku skončil;Predaj výrobku skončil");
   });
 
   it("odmietne prázdny zoznam — prázdny import do Shoptetu sa nikdy nenahráva", () => {
-    expect(() => buildStatesCsv([])).toThrow(/žiadne riadky/i);
+    expect(() => buildStatesCsv([], "stock")).toThrow(/žiadne riadky/i);
   });
 
   // issue 153: rovnaká CSV-injection ochrana ako `buildWritebackCsv` —
   // `code`/`pairCode` prichádzajú z katalógového importu bez inej kontroly.
   it("neutralizuje bunku začínajúcu znakom vzorca v KTOROMKOĽVEK stĺpci", () => {
-    const csv = buildStatesCsv([{ code: "=SUM(A1:A9)", pairCode: "+1", status: "unavailable" }]);
+    const csv = buildStatesCsv([{ code: "=SUM(A1:A9)", pairCode: "+1", status: "unavailable" }], "stock");
     const rows = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
     expect(rows[1]).toBe("'=SUM(A1:A9);'+1;visible;0;Vypredané;Vypredané");
   });
@@ -128,13 +128,50 @@ describe("buildStatesCsv", () => {
       { code: "DUP", pairCode: "1", status: "unavailable" },
       { code: "DUP", pairCode: "2", status: "discontinued" },
       { code: "OK", pairCode: "3", status: "discontinued" },
-    ]);
+    ], "stock");
     const rows = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
     expect(rows).toEqual([
       "code;pairCode;productVisibility;stock;availabilityInStock;availabilityOutOfStock",
       "DUP;1;visible;0;Vypredané;Vypredané",
       "OK;3;detailOnly;0;Predaj výrobku skončil;Predaj výrobku skončil",
     ]);
+  });
+});
+
+// Dva sklady: Shoptet zapíše starý `stock` do PREDVOLENÉHO skladu = predajne,
+// takže stavový import smie zapísať zásobu len do `stock:<sklad dodávateľov>`.
+describe("buildStatesCsv — e-shop s viacerými skladmi", () => {
+  it("zapíše zásobu 0 do stock:<sklad dodávateľov> a nikdy do stock", () => {
+    const csv = buildStatesCsv([{ code: "A", pairCode: "1", status: "unavailable" }], "stock:Dodávatelia");
+    const lines = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
+    expect(lines[0]).toBe("code;pairCode;productVisibility;stock:Dodávatelia;availabilityInStock;availabilityOutOfStock");
+    expect(lines[0]?.split(";")).not.toContain("stock");
+    expect(lines[1]).toBe("A;1;visible;0;Vypredané;Vypredané");
+  });
+
+  it("ponechá presný názov skladu s medzerou a diakritikou", () => {
+    const csv = buildStatesCsv([{ code: "B", pairCode: "", status: "discontinued" }], "stock:Predvolený sklad");
+    const header = csv.toString("utf8").slice(1).split("\r\n")[0];
+    expect(header).toBe("code;pairCode;productVisibility;stock:Predvolený sklad;availabilityInStock;availabilityOutOfStock");
+  });
+
+  it("odmietne skladový stĺpec bez názvu skladu", () => {
+    expect(() => buildStatesCsv([{ code: "C", pairCode: "", status: "unavailable" }], "stock:")).toThrow(/neplatný skladový stĺpec/);
+  });
+});
+
+describe("linkový a restock import nikdy nezapisujú zásobu", () => {
+  const isStockColumn = (column: string): boolean => column === "stock" || column.startsWith("stock:") || column.startsWith("stockLocation");
+
+  it("hlavička buildWritebackCsv nemá žiadny skladový stĺpec", () => {
+    const header = buildWritebackCsv([{ code: "A", pairCode: "", internalNote: "https://x.example/a" }]).toString("utf8").slice(1).split("\r\n")[0] ?? "";
+    expect(header.split(";").filter(isStockColumn)).toEqual([]);
+  });
+
+  it("hlavička buildRestockCsv nemá žiadny skladový stĺpec", () => {
+    const header =
+      buildRestockCsv([{ code: "A", pairCode: "", availabilityInStock: "Skladom", availabilityOutOfStock: "Skladom" }]).toString("utf8").slice(1).split("\r\n")[0] ?? "";
+    expect(header.split(";").filter(isStockColumn)).toEqual([]);
   });
 });
 

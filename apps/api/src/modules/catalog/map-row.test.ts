@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parseShoptetCsv } from "./csv.js";
-import { mapRow, splitCode } from "./map-row.js";
+import { mapRow, splitCode, stockWarehousesFromColumns } from "./map-row.js";
 
 const FIXTURE = readFileSync(
   fileURLToPath(new URL("./fixtures/shoptet-sample.csv", import.meta.url)),
@@ -316,3 +316,65 @@ describe("mapRow už nevracia relatedCodes (issue 245)", () => {
   });
 });
 
+
+// E-shop s dvoma skladmi: export nesie `stock:<sklad>` namiesto `stock`. Zásoba
+// variantu = súčet skladov (tak predáva e-shop); nároky ju robia zápornou, čo nie
+// je anomália. `bareRow` má `stock` — pri viacskladovom tvare ho zmažeme.
+function multiRow(cells: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(bareRow(cells)).filter(([key]) => key !== "stock"));
+}
+
+describe("stockWarehousesFromColumns", () => {
+  it("vráti sklady zo stock:<sklad> v poradí, bez stockLocation a stock", () => {
+    expect(
+      stockWarehousesFromColumns(["code", "stock:Predvolený sklad", "stockLocation:Predvolený sklad", "stock:Dodávatelia", "stockMinSupply"]),
+    ).toEqual(["Predvolený sklad", "Dodávatelia"]);
+  });
+
+  it("export s jediným stĺpcom stock → null", () => {
+    expect(stockWarehousesFromColumns(["code", "stock", "stockMinSupply"])).toBeNull();
+  });
+});
+
+describe("mapRow — zásoba vo viacerých skladoch", () => {
+  it("stock = súčet skladov, po skladoch uložené presne podľa názvu", () => {
+    const { record, issues } = mapRow(multiRow({ "stock:Predvolený sklad": "3", "stock:Dodávatelia": "10" }));
+    expect(issues).toEqual([]);
+    expect(record?.stock).toBe(13);
+    expect(record?.stockByWarehouse).toEqual({ "Predvolený sklad": 3, Dodávatelia: 10 });
+  });
+
+  it("záporné hodnoty (nároky) nie sú anomália a súčet môže byť záporný", () => {
+    const { record, issues } = mapRow(multiRow({ "stock:Predvolený sklad": "-5", "stock:Dodávatelia": "2" }));
+    expect(issues).toEqual([]);
+    expect(record?.stock).toBe(-3);
+    expect(record?.stockByWarehouse).toEqual({ "Predvolený sklad": -5, Dodávatelia: 2 });
+  });
+
+  it("prázdna bunka skladu = 0", () => {
+    const { record, issues } = mapRow(multiRow({ "stock:Predvolený sklad": "", "stock:Dodávatelia": "4" }));
+    expect(issues).toEqual([]);
+    expect(record?.stock).toBe(4);
+    expect(record?.stockByWarehouse).toEqual({ "Predvolený sklad": 0, Dodávatelia: 4 });
+  });
+
+  it("neplatná bunka skladu je invalid_stock s menom skladu a počíta sa ako 0", () => {
+    const { record, issues } = mapRow(multiRow({ "stock:Predvolený sklad": "3.5", "stock:Dodávatelia": "2" }));
+    expect(record?.stock).toBe(2);
+    expect(issues).toEqual([{ kind: "invalid_stock", code: "TEST/1", detail: { raw: "3.5", warehouse: "Predvolený sklad" } }]);
+  });
+
+  it("súčet mimo int4 je invalid_stock a stock ostane 0 (import nespadne na INSERT)", () => {
+    const { record, issues } = mapRow(multiRow({ "stock:A": "2147483647", "stock:B": "1" }));
+    expect(record?.stock).toBe(0);
+    expect(record?.stockByWarehouse).toEqual({ A: 2147483647, B: 1 });
+    expect(issues).toEqual([{ kind: "invalid_stock", code: "TEST/1", detail: { raw: "2147483648", warehouse: "súčet skladov" } }]);
+  });
+
+  it("jediný stĺpec stock: záporná zásoba nie je anomália a stockByWarehouse je null", () => {
+    const { record, issues } = mapRow(bareRow({ stock: "-7" }));
+    expect(issues).toEqual([]);
+    expect(record?.stock).toBe(-7);
+    expect(record?.stockByWarehouse).toBeNull();
+  });
+});
