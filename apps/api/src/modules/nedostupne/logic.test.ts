@@ -9,8 +9,10 @@ const ALTERNATIVA = MAIL_TEMPLATE_KINDS["nedostupne_alternativa"].defaultText;
 
 describe("buildUnavailableEmail", () => {
   it("obsahuje pozdrav a majiteľov schválený generický text, bez konkrétneho produktu", () => {
-    const built = buildUnavailableEmail(NEDOSTUPNE, "Ján Zákazník");
-    expect(built.subject).toBe("Informácia o dostupnosti vašej objednávky — Forestshop.sk");
+    const built = buildUnavailableEmail(NEDOSTUPNE, "Ján Zákazník", "20262677");
+    expect(built.subject).toBe("Informácia o dostupnosti vašej objednávky č. 20262677 — Forestshop.sk");
+    expect(built.html).toContain("20262677");
+    expect(built.text).toContain("20262677");
     expect(built.html).toContain("Ján Zákazník");
     expect(built.html).toContain("je momentálne");
     expect(built.text).toContain("Ján Zákazník");
@@ -18,13 +20,13 @@ describe("buildUnavailableEmail", () => {
   });
 
   it("HTML-escapuje voľné meno zákazníka", () => {
-    const built = buildUnavailableEmail(NEDOSTUPNE, '<script>alert("x")</script>');
+    const built = buildUnavailableEmail(NEDOSTUPNE, '<script>alert("x")</script>', "20262677");
     expect(built.html).not.toContain("<script>");
     expect(built.html).toContain("&lt;script&gt;");
   });
 
   it("prázdne meno padá späť na 'zákazník'", () => {
-    const built = buildUnavailableEmail(NEDOSTUPNE, "");
+    const built = buildUnavailableEmail(NEDOSTUPNE, "", "20262677");
     expect(built.html).toContain(">zákazník<");
   });
 });
@@ -37,10 +39,12 @@ describe("buildUnavailableEmail", () => {
 // isté, čo tu simulujú prvé testy priamym zadaním takého tvaru.
 describe("buildAlternativeEmail", () => {
   it("nedohľadaný odkaz (label === url, appka nepozná názov) vypíše samotnú URL ako klikateľný text", () => {
-    const built = buildAlternativeEmail(ALTERNATIVA, "Ján Zákazník", "Nohavice FOREST 1003", [
+    const built = buildAlternativeEmail(ALTERNATIVA, "Ján Zákazník", "20262677", "Nohavice FOREST 1003", [
       { url: "https://www.forestshop.sk/nahradny-produkt/", label: "https://www.forestshop.sk/nahradny-produkt/" },
     ]);
-    expect(built.subject).toBe("Alternatívy k vášmu tovaru — Forestshop.sk");
+    expect(built.subject).toBe("Alternatívy k vášmu tovaru z objednávky č. 20262677 — Forestshop.sk");
+    expect(built.html).toContain("20262677");
+    expect(built.text).toContain("20262677");
     expect(built.html).toContain("Nohavice FOREST 1003");
     expect(built.html).toContain("https://www.forestshop.sk/nahradny-produkt/");
     expect(built.text).toContain("https://www.forestshop.sk/nahradny-produkt/");
@@ -50,7 +54,7 @@ describe("buildAlternativeEmail", () => {
   // HTML sa smie ukázať názov ako klikací text, NIKDY holá adresa (majiteľov
   // nahlásený bug).
   it("dohľadaný odkaz vypíše NÁZOV produktu ako klikací text, nikdy holú adresu; ukáže aj cenu a obrázok", () => {
-    const built = buildAlternativeEmail(ALTERNATIVA, "Ján Zákazník", "Nohavice FOREST 1003", [
+    const built = buildAlternativeEmail(ALTERNATIVA, "Ján Zákazník", "20262677", "Nohavice FOREST 1003", [
       {
         url: "https://www.forestshop.sk/nahradny-produkt/",
         label: "Podkolienky BOBR",
@@ -67,7 +71,7 @@ describe("buildAlternativeEmail", () => {
   });
 
   it("viac odkazov naraz — každý dostane svoju položku v zozname", () => {
-    const built = buildAlternativeEmail(ALTERNATIVA, "Ján", "Bunda", [
+    const built = buildAlternativeEmail(ALTERNATIVA, "Ján", "20262677", "Bunda", [
       { url: "https://www.forestshop.sk/a/", label: "https://www.forestshop.sk/a/" },
       { url: "https://www.forestshop.sk/b/", label: "https://www.forestshop.sk/b/" },
     ]);
@@ -76,13 +80,13 @@ describe("buildAlternativeEmail", () => {
   });
 
   it("bez odkazov ponúkne kontaktnú vetu namiesto zoznamu", () => {
-    const built = buildAlternativeEmail(ALTERNATIVA, "Ján Zákazník", "Nohavice FOREST 1003", []);
+    const built = buildAlternativeEmail(ALTERNATIVA, "Ján Zákazník", "20262677", "Nohavice FOREST 1003", []);
     expect(built.html).toContain("Radi vám pomôžeme nájsť vhodnú alternatívu");
     expect(built.html).not.toContain("<ul>");
   });
 
   it("HTML-escapuje názov produktu (odkazy samotné sú validované ako http(s) URL na HTTP hranici, nie voľný text)", () => {
-    const built = buildAlternativeEmail(ALTERNATIVA, "Ján", "<i>Prod</i>", [
+    const built = buildAlternativeEmail(ALTERNATIVA, "Ján", "20262677", "<i>Prod</i>", [
       { url: "https://www.forestshop.sk/x/", label: "https://www.forestshop.sk/x/" },
     ]);
     expect(built.html).not.toContain("<i>Prod</i>");

@@ -64,7 +64,7 @@ describe("fingerprint", () => {
 describe("buildReminderEmail", () => {
   it("obsahuje meno aj kód objednávky, HTML-escapované", () => {
     const built = buildReminderEmail(MAIL_TEMPLATE_KINDS["order_reminder"].defaultText, 'Ján "Test" <Novák>', "20260001");
-    expect(built.subject).toBe("📦 Stav vašej objednávky z Forestshop.sk");
+    expect(built.subject).toBe("📦 Stav vašej objednávky č. 20260001 z Forestshop.sk");
     expect(built.html).toContain("&lt;Novák&gt;");
     expect(built.html).toContain("&quot;Test&quot;");
     expect(built.html).toContain("20260001");

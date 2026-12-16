@@ -181,7 +181,7 @@ it("preview a odoslanie použijú ROVNAKÚ funkciu (`findNedostupneContext`/`bui
   expect(sent).toHaveLength(1);
   expect(sent[0]?.to).toBe("jan@example.sk");
   expect(sent[0]?.bcc).toBe("majitel@forestshop.sk");
-  expect(sent[0]?.subject).toBe("Informácia o dostupnosti vašej objednávky — Forestshop.sk");
+  expect(sent[0]?.subject).toBe("Informácia o dostupnosti vašej objednávky č. 17600005 — Forestshop.sk");
 
   const [state] = await db.select().from(nedostupneState).where(eq(nedostupneState.orderCode, "17600005"));
   expect(state?.variantCode).toBe("P176E");
