@@ -93,6 +93,8 @@ export async function withCleanDb(): Promise<{ db: Database; close: () => Promis
     // issue 387 E7: "pairing_state_writeback_settings" is the SAME situation
     // as "pairing_search_settings"/"restock_settings" above — no FK in
     // either direction (singleton id), no migration-seeded default row.
+    // "supplier_warehouse_settings" (supplier warehouse name for a shop with
+    // several warehouses) is the SAME situation.
     // issue 399: "pairing_variant_link" DOES have a real FK into "variant"
     // (cascade), so `TRUNCATE variant CASCADE` already reaches it — listed
     // explicitly anyway for the SAME self-documenting consistency as
@@ -105,7 +107,7 @@ export async function withCleanDb(): Promise<{ db: Database; close: () => Promis
     // shop-sitemapu) NEMÁ žiadny FK — CASCADE ho nikdy nedosiahne, bez uvedenia
     // by pokusy prežívali medzi testami (ochranná doba by ticho preskočila produkty).
     await db.execute(
-      sql`TRUNCATE TABLE ingest_issue, variant, product, catalog_snapshot, job_run, audit_events, sessions, users, order_line, "order", supplier_contact, pairing, supplier, order_open_status, posta_uncollected_settings, posta_uncollected_state, order_reminder_settings, order_reminder_state, nedostupne_state, nedostupne_replacement_link, nedostupne_resolved, mail_template, mail_template_history, supplier_stock, restock_settings, restock_event, shop_product_url, theme_color, dpd_pickup_request, upozornenie, daily_task, mail_log, dpd_shipment, product_supplier_override, product_supplier_link_override, pairing_candidate, pairing_candidate_set, pairing_search_settings, pairing_decision, pairing_state_writeback_settings, pairing_variant_link, floor_note, floor_note_product, note, slavosport_payment_note, slavosport_payment_scan, shop_sitemap_probe_attempt RESTART IDENTITY CASCADE`,
+      sql`TRUNCATE TABLE ingest_issue, variant, product, catalog_snapshot, job_run, audit_events, sessions, users, order_line, "order", supplier_contact, pairing, supplier, order_open_status, posta_uncollected_settings, posta_uncollected_state, order_reminder_settings, order_reminder_state, nedostupne_state, nedostupne_replacement_link, nedostupne_resolved, mail_template, mail_template_history, supplier_stock, restock_settings, restock_event, shop_product_url, theme_color, dpd_pickup_request, upozornenie, daily_task, mail_log, dpd_shipment, product_supplier_override, product_supplier_link_override, pairing_candidate, pairing_candidate_set, pairing_search_settings, pairing_decision, pairing_state_writeback_settings, supplier_warehouse_settings, pairing_variant_link, floor_note, floor_note_product, note, slavosport_payment_note, slavosport_payment_scan, shop_sitemap_probe_attempt RESTART IDENTITY CASCADE`,
     );
     // issue 59: `order_open_status` is a NEW table with real production
     // content (the migration seeds it) — TRUNCATE alone would leave every

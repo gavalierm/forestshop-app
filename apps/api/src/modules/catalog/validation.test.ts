@@ -383,3 +383,65 @@ describe("konštanty modulu sú zmrazené za behu (nielen na úrovni typov)", ()
     expect(Object.isFrozen(DEFAULT_SNAPSHOT_LIMITS)).toBe(true);
   });
 });
+
+// E-shop s dvoma skladmi (overené na testovacom Shoptete 14. 12. 2026): export
+// nemá `stock`, ale `stock:<presný názov skladu>` pre každý sklad.
+describe("judgeSnapshot — tvar zásoby (jeden sklad / viac skladov)", () => {
+  const MULTI_COLUMNS = [...FULL_COLUMNS.filter((c) => c !== "stock"), "stock:Predvolený sklad", "stock:Dodávatelia", "stockLocation:Dodávatelia"];
+
+  it("starý tvar so stĺpcom stock je prijatý", () => {
+    expect(judgeSnapshot(candidate({ columns: FULL_COLUMNS }))).toEqual({ verdict: "accepted" });
+  });
+
+  it("nový tvar so stĺpcami stock:<sklad> bez stock je prijatý", () => {
+    expect(judgeSnapshot(candidate({ columns: MULTI_COLUMNS }))).toEqual({ verdict: "accepted" });
+  });
+
+  it("export bez stock aj bez stock:<sklad> je odmietnutý s vysvetlením a vetou o dôsledku", () => {
+    const judgement = judgeSnapshot(candidate({ columns: FULL_COLUMNS.filter((c) => c !== "stock").concat("stockLocation:Dodávatelia") }));
+    expect(judgement.verdict).toBe("rejected");
+    const reason = judgement.verdict === "rejected" ? judgement.reason : "";
+    expect(reason).toContain("stock");
+    expect(reason).toContain("stock:<názov skladu>");
+    expect(reason).toContain("Katalóg zostáva nezmenený");
+  });
+
+  it("nastavený sklad dodávateľov chýba v exporte s viacerými skladmi → odmietnuté s menom chýbajúceho stĺpca", () => {
+    const judgement = judgeSnapshot({ ...candidate({ columns: MULTI_COLUMNS }), supplierWarehouse: "Dodavatelia SK" });
+    expect(judgement.verdict).toBe("rejected");
+    const reason = judgement.verdict === "rejected" ? judgement.reason : "";
+    expect(reason).toContain("stock:Dodavatelia SK");
+    expect(reason).toContain("Predvolený sklad, Dodávatelia");
+    expect(reason).toContain("Katalóg zostáva nezmenený");
+  });
+
+  it("nastavený sklad dodávateľov, ktorý export má, je prijatý", () => {
+    expect(judgeSnapshot({ ...candidate({ columns: MULTI_COLUMNS }), supplierWarehouse: "Dodávatelia" })).toEqual({ verdict: "accepted" });
+  });
+
+  it("nastavený sklad dodávateľov sa pri exporte s jedným stĺpcom stock nekontroluje", () => {
+    expect(judgeSnapshot({ ...candidate({ columns: FULL_COLUMNS }), supplierWarehouse: "Dodávatelia" })).toEqual({ verdict: "accepted" });
+  });
+
+  it("zmena tvaru hlavičky oproti poslednému prijatému importu nie je dôvod na odmietnutie", () => {
+    // Posledný prijatý mal jediný `stock` a 14 014 riadkov; nový má sklady a rovnaký počet riadkov.
+    expect(judgeSnapshot(candidate({ columns: MULTI_COLUMNS, previousAccepted: { rowCount: 14_014 } }))).toEqual({ verdict: "accepted" });
+  });
+
+  it("starý tvar po prijatom exporte so skladmi je odmietnutý — nový tvar má prednosť", () => {
+    const judgement = judgeSnapshot({
+      ...candidate({ columns: FULL_COLUMNS, previousAccepted: { rowCount: 14_014 } }),
+      previousAcceptedWarehouses: ["Predvolený sklad", "Dodávatelia"],
+    });
+    expect(judgement.verdict).toBe("rejected");
+    const reason = judgement.verdict === "rejected" ? judgement.reason : "";
+    expect(reason).toContain("Predvolený sklad, Dodávatelia");
+    expect(reason).toContain("Katalóg zostáva nezmenený");
+  });
+
+  it("starý tvar po prijatom exporte bez skladov je prijatý ako doteraz", () => {
+    expect(
+      judgeSnapshot({ ...candidate({ columns: FULL_COLUMNS, previousAccepted: { rowCount: 14_014 } }), previousAcceptedWarehouses: null }),
+    ).toEqual({ verdict: "accepted" });
+  });
+});

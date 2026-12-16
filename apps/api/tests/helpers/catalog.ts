@@ -9,6 +9,7 @@ export interface TestSnapshot {
   readonly byteSize: number;
   readonly rowCount: number;
   readonly columns: string[];
+  readonly stockWarehouses: string[] | null;
   readonly verdict: "accepted" | "rejected";
   readonly rejectionReason: string | null;
 }
@@ -31,6 +32,7 @@ export async function insertTestSnapshot(
       byteSize: overrides.byteSize ?? 1_000,
       rowCount: overrides.rowCount ?? 10,
       columns: overrides.columns ?? ["code", "name"],
+      stockWarehouses: overrides.stockWarehouses ?? null,
       verdict: overrides.verdict ?? "accepted",
       rejectionReason: overrides.rejectionReason ?? null,
     })

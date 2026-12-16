@@ -421,3 +421,10 @@ paths:
   na zavretie. Nový problém načítania = karta typu `import_shoptet` cez
   `upsertUpozornenie`, pruh ju ukáže sám. V e2e ho zapína `scripts/e2e-import-problem.ts`;
   zámerne nemá `role="alert"`, aby nekolidoval s `getByRole("alert")` v iných specoch.
+- **`sklad_dodavatelov` (migrácia 0070, `ADD VALUE` bez použitia v DDL): e-shop má
+  viac skladov a appka nevie, ktorý je sklad dodávateľov — stavový zápis do
+  Shoptetu stojí** (`shoptet-writeback/supplier-warehouse.ts`). Znova-ohlásiteľná
+  kategória, jeden dedupKey `zapis-stavov:sklad-dodavatelov`: každý zastavený beh
+  kartu obnoví, beh so známym skladom ju zatvorí (`autoResolveByDedupKey`). Odkaz
+  `/?tab=pairing-review` („Nastaviť sklad dodávateľov"), štítky v `TYPE_LABELS`
+  (Card aj ResolvedList), `LINK_LABELS` a Zod enum v `upozorneniaApi.ts`.
