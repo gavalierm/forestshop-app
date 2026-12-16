@@ -306,7 +306,7 @@ describe("prepínanie Vypredané → Skladom", () => {
       { csv: "code;pairCode;stock\r\nA9;;999999\r\n", applyEmptyValues: false },
       { csv: "code;availabilityInStock\r\nA9;\r\n", applyEmptyValues: true },
     ]);
-    expect(result).toEqual({ status: "ok", switched: 1, overLimit: 0, codes: ["A9"], switchedOff: 0, offCodes: [], customAvailabilityTextCodes: [], warnings: [] });
+    expect(result).toEqual({ status: "ok", switched: 1, overLimit: 0, codes: ["A9"], switchedOff: 0, offCodes: [], offOverLimit: 0, customAvailabilityTextCodes: [], warnings: [] });
     // Zásoba aj v našej DB (stav ostáva na importe) — ďalší import tak zachytí
     // pokles, ak niekto veľkosť hneď ručne vypne.
     const [row] = await db.select({ stock: variants.stock, state: variants.state }).from(variants).where(eq(variants.code, "A9"));

@@ -138,7 +138,7 @@ describe("Vypredané → Skladom: texty dostupnosti", () => {
 
     const result = await runRestock({ db, now: NOW, config: CONFIG, importToShoptet: capturingImport });
 
-    expect(result).toEqual({ status: "ok", switched: 1, overLimit: 0, codes: ["T1"], switchedOff: 0, offCodes: [], customAvailabilityTextCodes: ["T1"], warnings: [] });
+    expect(result).toEqual({ status: "ok", switched: 1, overLimit: 0, codes: ["T1"], switchedOff: 0, offCodes: [], offOverLimit: 0, customAvailabilityTextCodes: ["T1"], warnings: [] });
     expect(uploads).toEqual(["code;pairCode;stock\r\nT1;;999999\r\n"]);
     expect(await db.select().from(restockEvents)).toHaveLength(1);
   });
@@ -197,7 +197,7 @@ describe("Vypredané → Skladom: texty dostupnosti", () => {
       // „Do 3 dní" (Q1) je iný ručný text — nevyprázdni sa
       { csv: "code;availabilityOutOfStock\r\nQ2;\r\n", applyEmptyValues: true },
     ]);
-    expect(result).toEqual({ status: "ok", switched: 2, overLimit: 0, codes: ["Q1", "Q2"], switchedOff: 0, offCodes: [], customAvailabilityTextCodes: ["Q1"], warnings: [] });
+    expect(result).toEqual({ status: "ok", switched: 2, overLimit: 0, codes: ["Q1", "Q2"], switchedOff: 0, offCodes: [], offOverLimit: 0, customAvailabilityTextCodes: ["Q1"], warnings: [] });
   });
 
   // Idempotencia predobjednávky: po úspešnom vyprázdnení ďalší katalógový

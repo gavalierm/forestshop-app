@@ -252,7 +252,7 @@ test("'📦 Dodávateľ nemá skladom' vyradí produkt z 'Nezrevidované', uká�
   const kartaVsetky = page.getByTestId("pairing-review-card-E2E-PR-NENAJDENY");
   await expect(kartaVsetky).toBeVisible();
   await expect(kartaVsetky.getByTestId("pairing-review-decision-badge-E2E-PR-NENAJDENY")).toHaveText("📦 Dodávateľ nemá skladom");
-  await expect(kartaVsetky.getByTestId("pairing-review-terminal-note-E2E-PR-NENAJDENY")).toContainText("nočná automatika");
+  await expect(kartaVsetky.getByTestId("pairing-review-terminal-note-E2E-PR-NENAJDENY")).toContainText("hodinový stavový zápis");
   await expect(kartaVsetky.getByTestId("pairing-review-revert-E2E-PR-NENAJDENY")).toHaveText("Zrušiť značku");
 
   // issue 398 — nový "⛔ Vyriešené-vypnuté" filter ho zahŕňa.

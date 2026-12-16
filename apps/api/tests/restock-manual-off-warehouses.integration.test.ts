@@ -14,6 +14,7 @@ import { runRestock } from "../src/modules/restock/run.js";
 import type { ShoptetImportConfig } from "../src/modules/shoptet-writeback/config.js";
 import { SHOP_LEGACY_STOCK_DEDUP_KEY } from "../src/modules/shoptet-writeback/sale-ended-shop-stock.js";
 import { saveSupplierWarehouseName } from "../src/modules/shoptet-writeback/supplier-warehouse.js";
+import { upsertUpozornenie } from "../src/modules/upozornenia/service.js";
 import { insertTestSnapshot } from "./helpers/catalog.js";
 import { withCleanDb } from "./helpers/db.js";
 
@@ -42,23 +43,27 @@ function quote(value: string): string {
 /**
  * Export s dvoma skladmi (UTF-8 s BOM, `stock:Predajňa` + `stock:Dodávatelia`)
  * z fixtúry. Veľkosti produktu 4859 majú prázdne texty dostupnosti (obchod
- * riadený zásobou) a zásoby podľa `cells` (predvolene predajňa 0, dodávatelia 1000);
- * ostatné riadky majú pôvodnú zásobu v predajni a 0 u dodávateľov.
+ * riadený zásobou), zásoby a viditeľnosť produktu podľa `cells` (predvolene
+ * predajňa 0, dodávatelia 1000); ostatné riadky majú pôvodnú zásobu v predajni
+ * a u dodávateľov hodnotu z `cells` (predvolene 0).
  */
-function twoWarehouseExport(cells: Readonly<Record<string, { readonly shop?: number; readonly supplier?: number }>>): Buffer {
+function twoWarehouseExport(cells: Readonly<Record<string, { readonly shop?: number; readonly supplier?: number; readonly productVisibility?: string }>>): Buffer {
   const [header, ...rows] = [...parseDelimited(decodeCp1250(FIXTURE))];
   if (header === undefined) throw new Error("Fixtúra je prázdna");
   const stockIndex = header.indexOf("stock");
   const codeIndex = header.indexOf("code");
   const textIndexes = [header.indexOf("availabilityInStock"), header.indexOf("availabilityOutOfStock")];
+  const visibilityIndex = header.indexOf("productVisibility");
   const lines = [[...header.slice(0, stockIndex), "stock:Predajňa", "stock:Dodávatelia", ...header.slice(stockIndex + 1)].join(";")];
   for (const source of rows) {
     const row = [...source];
     const code = row[codeIndex] ?? "";
     let shop = row[stockIndex] ?? "0";
-    let supplier = "0";
+    let supplier = String(cells[code]?.supplier ?? 0);
     if (code.startsWith("4859/")) {
       for (const i of textIndexes) row[i] = "";
+      const visibility = cells[code]?.productVisibility;
+      if (visibility !== undefined) row[visibilityIndex] = visibility;
       shop = String(cells[code]?.shop ?? 0);
       supplier = String(cells[code]?.supplier ?? 1000);
     }
@@ -273,4 +278,87 @@ it("hodnota ≥ 100000 v sklade predajne: jedna karta so zoznamom kódov; zatvor
   const cards = await legacyCard();
   expect(cards).toHaveLength(1);
   expect(cards[0]?.resolvedAt).toEqual(at(-HOUR));
+});
+
+// Recenzia 2, nález 1: skrytý produkt (hidden, blocked, …) je `discontinued`,
+// ale predaj veľkosti neskončil — ručná značka veľkosti musí ostať.
+it("skrytie produktu značku veľkosti nezruší; po zviditeľnení ju automatika nezapne a ukáže kartu", async () => {
+  const { db, ingest, variant, card } = await setup();
+  const start = new Date();
+  const at = (ms: number): Date => new Date(start.getTime() + ms);
+  await db.insert(supplierStock).values({ ...SUPPLIER_ROW, sizeLabel: "56", availability: "available", checkedAt: at(-5 * HOUR), confirmedAt: at(-5 * HOUR) });
+  // Iný predávaný produkt drží sklad dodávateľov vyplnený, aj keď je 4859 skrytý.
+  const other = { "40237/M": { supplier: 1000 } };
+  const hidden = Object.fromEntries(SIZES.map((size) => [`4859/${size}`, { productVisibility: "hidden" }]));
+
+  await ingest(other, at(-4 * HOUR));
+  await ingest({ ...other, "4859/56": { supplier: 0 } }, at(-3 * HOUR));
+  expect(await variant("4859/56")).toEqual({ state: "out_of_stock", manualOffAt: at(-3 * HOUR) });
+  expect((await card("4859/56"))?.resolvedAt).toBeNull();
+
+  await ingest({ ...other, ...hidden, "4859/56": { supplier: 0, productVisibility: "hidden" } }, at(-2 * HOUR));
+  expect(await variant("4859/56")).toEqual({ state: "discontinued", manualOffAt: at(-3 * HOUR) });
+  expect((await card("4859/56"))?.resolvedAt).toBeNull();
+
+  // Produkt znova viditeľný, dodávateľ veľkosť má: automatika ju nezapne, karta ostáva otvorená.
+  await ingest({ ...other, "4859/56": { supplier: 0 } }, at(-HOUR));
+  expect(await variant("4859/56")).toEqual({ state: "out_of_stock", manualOffAt: at(-3 * HOUR) });
+  const importToShoptet = okImport();
+  expect(await runRestock({ db, now: at(-HOUR + 60_000), config: CONFIG, importToShoptet })).toEqual({ status: "nothing_to_do", overLimit: 0 });
+  expect(importToShoptet).not.toHaveBeenCalled();
+  expect((await card("4859/56"))?.resolvedAt).toBeNull();
+});
+
+// Recenzia 2, nález 2: značka z obdobia jedného skladu nemá v DB hodnotu skladu
+// dodávateľov. Prvý export so skladmi, ktorý ju ukáže zapnutú, je ručné zapnutie.
+it("značka bez hodnoty skladu dodávateľov v DB: export s kladnou hodnotou ju zruší a kartu zatvorí", async () => {
+  const { db, ingest, variant, card } = await setup();
+  const start = new Date();
+  const at = (ms: number): Date => new Date(start.getTime() + ms);
+  await ingest({}, at(-3 * HOUR));
+  // 56: celý stock_by_warehouse NULL (jeden sklad); 58: bez kľúča skladu dodávateľov.
+  const mark = { manualOffAt: at(-5 * HOUR), manualOffSyncedAt: at(-5 * HOUR) };
+  await db.update(variants).set({ ...mark, stockByWarehouse: null }).where(eq(variants.code, "4859/56"));
+  await db.update(variants).set({ ...mark, stockByWarehouse: { Predajňa: 0 } }).where(eq(variants.code, "4859/58"));
+  for (const code of ["4859/56", "4859/58"]) {
+    await upsertUpozornenie(db, { type: "velkost_vypnuta", source: "appka", title: code, dedupKey: `velkost-vypnuta:${code}`, now: at(-5 * HOUR) });
+  }
+
+  await ingest({}, at(-2 * HOUR));
+
+  for (const code of ["4859/56", "4859/58"]) {
+    expect((await variant(code))?.manualOffAt).toBeNull();
+    expect((await card(code))?.resolvedAt).toEqual(at(-2 * HOUR));
+  }
+});
+
+// Recenzia 2, nález 3: prázdny sklad dodávateľov po východisku — rovnaká poistka
+// ako pred ním: poklesy sa neoznačia, karta, automatika nebeží.
+it("neskorší prázdny sklad dodávateľov nič neoznačí, otvorí kartu a zastaví automatiku; po vyplnení sa karta zatvorí", async () => {
+  const { db, ingest, variant } = await setup();
+  const start = new Date();
+  const at = (ms: number): Date => new Date(start.getTime() + ms);
+  await db.insert(supplierStock).values(
+    ["56", "58", "60"].map((sizeLabel) => ({ ...SUPPLIER_ROW, sizeLabel, availability: "available" as const, checkedAt: at(-6 * HOUR), confirmedAt: at(-6 * HOUR) })),
+  );
+  const emptyCard = async (): Promise<{ resolvedAt: Date | null } | undefined> => {
+    const [row] = await db.select({ resolvedAt: upozornenie.resolvedAt }).from(upozornenie).where(eq(upozornenie.dedupKey, SUPPLIER_WAREHOUSE_EMPTY_DEDUP_KEY));
+    return row;
+  };
+
+  await ingest(allSupplier(1000), at(-5 * HOUR));
+  expect(await db.select().from(restockManualOffBaseline)).toHaveLength(1);
+
+  await ingest(allSupplier(0), at(-4 * HOUR));
+  for (const size of SIZES) expect((await variant(`4859/${size}`))?.manualOffAt).toBeNull();
+  expect((await emptyCard())?.resolvedAt).toBeNull();
+  const stoppedImport = okImport();
+  const stopped = await runRestock({ db, now: at(-4 * HOUR + 60_000), config: CONFIG, importToShoptet: stoppedImport });
+  expect(stopped.status === "stopped" ? stopped.reason : stopped.status).toMatch(/Sklad dodávateľov je prázdny/);
+  expect(stoppedImport).not.toHaveBeenCalled();
+
+  await ingest(allSupplier(1000), at(-3 * HOUR));
+  expect((await emptyCard())?.resolvedAt).toEqual(at(-3 * HOUR));
+  for (const size of SIZES) expect((await variant(`4859/${size}`))?.manualOffAt).toBeNull();
+  expect(await runRestock({ db, now: at(-3 * HOUR + 60_000), config: CONFIG, importToShoptet: okImport() })).toEqual({ status: "nothing_to_do", overLimit: 0 });
 });

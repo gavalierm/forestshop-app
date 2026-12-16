@@ -7,8 +7,7 @@ import { selectRestockCandidates } from "../src/modules/restock/queries.js";
 import { runRestock, setRestockEnabled } from "../src/modules/restock/run.js";
 import type { ShoptetImportConfig } from "../src/modules/shoptet-writeback/config.js";
 import { saveSupplierWarehouseName } from "../src/modules/shoptet-writeback/supplier-warehouse.js";
-import { SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX } from "../src/modules/shoptet-writeback/sale-ended-shop-stock.js";
-import { resolveUpozornenie, upsertUpozornenie } from "../src/modules/upozornenia/service.js";
+import { resolveUpozornenie, SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX, upsertUpozornenie } from "../src/modules/upozornenia/service.js";
 import { insertTestSnapshot } from "./helpers/catalog.js";
 import { withCleanDb } from "./helpers/db.js";
 
@@ -228,6 +227,67 @@ describe("automatika po veľkostiach — dva sklady", () => {
       "produkt-nema:R": NOW,
       [`${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}R`]: NOW,
       "produkt-nema:INY": null,
+    });
+  });
+  // Recenzia 2, nález 4: zapínanie a vypínanie majú jeden spoločný strop na beh.
+  it("spoločný strop: zapínanie má prednosť, vypínanie dostane zvyšok; počty nad strop sú vo výsledku", async () => {
+    await supplier("https://d.example/ma", { availability: "available" });
+    for (const code of ["A/M", "A/L", "A/XL"]) await size("A", code, "https://d.example/ma", 0, 0);
+    await supplier("https://d.example/nema", { availability: "unavailable" });
+    for (const code of ["N/M", "N/L", "N/XL"]) await size("N", code, "https://d.example/nema", 0, 1000);
+
+    // Strop 2: obe miesta zaberie zapínanie, vypínanie čaká celé.
+    expect(await runRestock({ db, now: NOW, config: CONFIG, importToShoptet: importFn, limit: 2 })).toMatchObject({
+      status: "ok",
+      codes: ["A/L", "A/M"],
+      overLimit: 1,
+      offCodes: [],
+      offOverLimit: 3,
+    });
+    // Strop 4: zvyšné zapnutie a tri vypnutia.
+    expect(await runRestock({ db, now: NOW, config: CONFIG, importToShoptet: importFn, limit: 4 })).toMatchObject({
+      status: "ok",
+      codes: ["A/XL"],
+      overLimit: 0,
+      offCodes: ["N/L", "N/M", "N/XL"],
+      offOverLimit: 0,
+    });
+    expect(uploads).toEqual([
+      "code;pairCode;stock:Dodávatelia\r\nA/L;;1000\r\nA/M;;1000\r\n",
+      "code;pairCode;stock:Dodávatelia\r\nA/XL;;1000\r\nN/L;;0\r\nN/M;;0\r\nN/XL;;0\r\n",
+    ]);
+  });
+
+  // Recenzia 2, nález 5: každá zmena rozhodnutia z „Dodávateľ nemá skladom“ alebo
+  // „Predaj skončil“ (nielen Zrušiť značku) zatvorí karty produktu.
+  it("zmena rozhodnutia z „Dodávateľ nemá skladom“ / „Predaj skončil“ na iné zatvorí karty produktu; rovnaké rozhodnutie nie", async () => {
+    const [user] = await db.insert(users).values({ email: "d@forestshop.sk", passwordHash: "x", displayName: "D", role: "manazer" }).returning({ id: users.id });
+    if (user === undefined) throw new Error("príprava zlyhala");
+    const decided = { url: null, decidedBy: user.id, decidedAt: NOW, updatedAt: NOW };
+    await size("R", "R/M", "https://d.example/r", 0, 0);
+    await size("S", "S/M", "https://d.example/s", 0, 0);
+    await size("T", "T/M", "https://d.example/t", 0, 0);
+    await db.insert(pairingDecisions).values([
+      { ...decided, productKey: "R", status: "unavailable" },
+      { ...decided, productKey: "S", status: "discontinued" },
+      { ...decided, productKey: "T", status: "discontinued" },
+    ]);
+    const keys = ["R", "S", "T"].flatMap((key) => [`produkt-nema:${key}`, `${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}${key}`]);
+    for (const dedupKey of keys) await upsertUpozornenie(db, { type: "velkost_vypnuta", source: "appka", title: dedupKey, dedupKey, now: NOW });
+    const later = new Date(NOW.getTime() + 60_000);
+
+    expect(await setPairingDecision(db, { productKey: "R", status: "discontinued", actorUserId: user.id, now: later })).toBe("ok");
+    expect(await setPairingDecision(db, { productKey: "S", status: "manual", url: "https://d.example/s-novy", actorUserId: user.id, now: later })).toBe("ok");
+    expect(await setPairingDecision(db, { productKey: "T", status: "discontinued", actorUserId: user.id, now: later })).toBe("ok");
+
+    const cards = await db.select({ dedupKey: upozornenie.dedupKey, resolvedAt: upozornenie.resolvedAt }).from(upozornenie);
+    expect(Object.fromEntries(cards.map((c) => [c.dedupKey, c.resolvedAt]))).toEqual({
+      "produkt-nema:R": later,
+      [`${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}R`]: later,
+      "produkt-nema:S": later,
+      [`${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}S`]: later,
+      "produkt-nema:T": null,
+      [`${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}T`]: null,
     });
   });
 });

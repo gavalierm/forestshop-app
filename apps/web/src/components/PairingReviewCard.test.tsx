@@ -298,8 +298,8 @@ it("už rozhodnutý produkt (ručná značka) ukáže odznak + poznámku o nočn
   // Terminálny stav (unavailable/discontinued) nemá "Zmeniť" tlačidlo —
   // len napárované/manuálne rozhodnutia sa dajú "zmeniť na iný link".
   expect(screen.queryByTestId("pairing-review-change-PR-3")).toBeNull();
-  // issue 398 — vysvetlenie, že reálne prepnutie robí nočná automatika.
-  expect(screen.getByTestId("pairing-review-terminal-note-PR-3").textContent).toContain("nočná automatika");
+  // issue 398 — vysvetlenie, že reálne prepnutie robí hodinový stavový zápis.
+  expect(screen.getByTestId("pairing-review-terminal-note-PR-3").textContent).toContain("hodinový stavový zápis");
   expect(screen.getByTestId("pairing-review-terminal-note-PR-3").textContent).toContain("Značka má prednosť");
   expect(screen.getByTestId("pairing-review-revert-PR-3").textContent).toBe("Zrušiť značku");
 
