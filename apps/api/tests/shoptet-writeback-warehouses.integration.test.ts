@@ -142,4 +142,70 @@ describe("stavový zápis do Shoptetu pri viacerých skladoch", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  it(
+    "premenovaný sklad: novší odmietnutý export s inými skladmi zastaví zápis; nový názov sa dá uložiť",
+    async () => {
+      expect(await saveSupplierWarehouseName(db, "Dodávatelia", NOW)).toEqual({ ok: true, name: "Dodávatelia" });
+      // Shoptet premenoval sklad, brána katalógu export odmietla — posledný prijatý má stále starý názov.
+      await insertTestSnapshot(db, {
+        fetchedAt: new Date("2026-12-16T10:40:00Z"),
+        columns: ["code", "stock:Predajňa Poprad", "stock:Dodávatelia SK"],
+        stockWarehouses: ["Predajňa Poprad", "Dodávatelia SK"],
+        verdict: "rejected",
+        rejectionReason: "V exporte chýba stĺpec stock:Dodávatelia",
+      });
+
+      const result = await runShoptetWritebackSequence(db, fixtureConfig(), NOW);
+
+      expect(result.state.status).toBe("stopped");
+      expect(fixture.uploadedCsvs()).toEqual([]);
+      expect(await openCards()).toHaveLength(1);
+      // Nový názov z odmietnutého exportu sa uložiť dá (inak by sa katalóg nedal odblokovať).
+      expect(await saveSupplierWarehouseName(db, "Dodávatelia SK", NOW)).toEqual({ ok: true, name: "Dodávatelia SK" });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "novší odmietnutý export so skladmi po prijatom exporte s jedným skladom: žiadny zápis do stock",
+    async () => {
+      // Posledný prijatý má jediný `stock` (novší než prijatý export so skladmi z beforeEach).
+      await insertTestSnapshot(db, { fetchedAt: new Date("2026-12-16T10:30:00Z"), columns: ["code", "stock"] });
+      await insertTestSnapshot(db, {
+        fetchedAt: new Date("2026-12-16T10:40:00Z"),
+        columns: ["code", "stock:Predvolený sklad", "stock:Dodávatelia"],
+        stockWarehouses: ["Predvolený sklad", "Dodávatelia"],
+        verdict: "rejected",
+        rejectionReason: "Export má 10 riadkov, minimum je 1000.",
+      });
+
+      const result = await runShoptetWritebackSequence(db, fixtureConfig(), NOW);
+
+      expect(result.state.status).toBe("stopped");
+      expect(fixture.uploadedCsvs()).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "znova stiahnutý starší export s jedným skladom (duplikát) nevráti zápis k stock",
+    async () => {
+      expect(await saveSupplierWarehouseName(db, "Dodávatelia", NOW)).toEqual({ ok: true, name: "Dodávatelia" });
+      // Starší prijatý export s jediným `stock`, ktorý duplicitné stiahnutie práve potvrdilo.
+      await insertTestSnapshot(db, {
+        fetchedAt: new Date("2026-12-16T09:00:00Z"),
+        lastConfirmedAt: new Date("2026-12-16T10:45:00Z"),
+        columns: ["code", "stock"],
+      });
+
+      const result = await runShoptetWritebackSequence(db, fixtureConfig(), NOW);
+
+      expect(result.state).toMatchObject({ status: "ok" });
+      const [header] = (fixture.uploadedCsvs()[0] ?? "").replace(/^\uFEFF/, "").split("\r\n");
+      expect(header?.split(";")).toContain("stock:Dodávatelia");
+      expect(header?.split(";")).not.toContain("stock");
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
