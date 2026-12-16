@@ -233,7 +233,7 @@ it("východisko: prvý import po nasadení označí vypredanú veľkosť, ktorú
   expect((await card("4859/58"))?.resolvedAt).toEqual(NOW3);
 });
 
-// Recenzia 3, nález 1: východisko beží a spotrebuje sa len pri zapnutej
+// Východisko beží a spotrebuje sa len pri zapnutej
 // automatike — import pri vypnutej nič hromadne neoznačí. Bežný pokles zásoby
 // sa rozpozná aj pri vypnutej automatike.
 it("vypnutá automatika: import východisko nespraví ani nespotrebuje, pokles zásoby sa označí; po zapnutí ďalší import spraví východisko raz", async () => {
@@ -265,7 +265,27 @@ it("vypnutá automatika: import východisko nespraví ani nespotrebuje, pokles z
   expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
 });
 
-// Recenzia 4, nález 3: pri jednom sklade automatika nebeží, kým prvý import po
+// 0, ktorú zapísala appka (napr. stavový zápis zrušeného „Dodávateľ nemá
+// skladom"), nie je ručné vypnutie: východisko ju neoznačí a automatika ju smie zapnúť.
+it("východisko vynechá veľkosť, ktorej 0 zapísala appka; veľkosť bez zápisu appky označí", async () => {
+  const { db, ingest, variant, card } = await setup({ restock: false });
+  await db.insert(supplierStock).values(["58", "60"].map((sizeLabel) => ({ ...SUPPLIER_ROW, sizeLabel, availability: "available" as const })));
+  const soldOutBoth = withField(withField(SELLING_58_60, "4859/58", "stock", "0"), "4859/60", "stock", "0");
+  await ingest(soldOutBoth, NOW1);
+  await db.update(variants).set({ appOffWrittenAt: NOW1 }).where(eq(variants.code, "4859/58"));
+
+  await setRestockEnabled(db, true, NOW2);
+  await ingest(withField(soldOutBoth, "4859/46", "stock", "6"), NOW2);
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  expect(await card("4859/58")).toBeUndefined();
+  expect(await variant("4859/60")).toEqual({ state: "out_of_stock", manualOffAt: NOW2 });
+  expect((await card("4859/60"))?.details).toContain("už pri nasadení");
+  const picked = (await selectRestockCandidates(db, NOW2, "stock")).picked.map((c) => c.variantCode);
+  expect(picked).toContain("4859/58");
+  expect(picked).not.toContain("4859/60");
+});
+
+// Pri jednom sklade automatika nebeží, kým prvý import po
 // jej zapnutí nespraví východisko — inak by zapla veľkosti vypnuté ručne pred zapnutím.
 it("jeden sklad, zapnutá automatika bez východiska: beh nič nezapíše; po importe zapíše", async () => {
   const { db, ingest, variant } = await setup({ restock: false });

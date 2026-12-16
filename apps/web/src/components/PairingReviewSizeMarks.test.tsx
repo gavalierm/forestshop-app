@@ -70,7 +70,7 @@ it("chyba servera pri značke sa ukáže ako hláška", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("Predaj tejto veľkosti skončil");
 });
 
-// Recenzia 3, nález 5: veľkosť produktu s rozhodnutím Párovania nie je „automatika“;
+// Veľkosť produktu s rozhodnutím Párovania nie je „automatika“;
 // značka sa pri nej nedá zrušiť (automatike ju vráti až zrušenie rozhodnutia).
 it("veľkosť produktu s rozhodnutím „Dodávateľ nemá skladom“ alebo „Predaj skončil“ ukáže, že ju riadi rozhodnutie produktu, bez „Zrušiť značku“", async () => {
   fetchPairingSizeMarks.mockResolvedValueOnce([
@@ -90,7 +90,7 @@ it("veľkosť produktu s rozhodnutím „Dodávateľ nemá skladom“ alebo „P
   expect((await screen.findByTestId("pairing-review-size-status-D/L")).textContent).toBe("🚫 Riadi rozhodnutie produktu „Predaj skončil“");
 });
 
-// Recenzia 4: zmena rozhodnutia produktu (Predaj skončil, Zrušiť značku) mení, kto veľkosti riadi.
+// Zmena rozhodnutia produktu (Predaj skončil, Zrušiť značku) mení, kto veľkosti riadi.
 it("otvorený zoznam veľkostí sa po zmene rozhodnutia produktu načíta znova", async () => {
   fetchPairingSizeMarks.mockResolvedValueOnce([{ ...SIZE, code: "R/L", sizeLabel: "L" }]);
   const { rerender } = render(<PairingReviewSizeMarks productKey="R" decisionStatus={null} onSessionExpired={() => {}} />);

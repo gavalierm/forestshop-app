@@ -195,7 +195,7 @@ describe("stavový zápis pri dvoch skladoch: značka veľkosti a Predaj skonči
     return row?.v ?? null;
   }
 
-  // Recenzia, nález 1 (zápis 0 vyprázdni starý text) a nález 8 (staré 999999 v predajni).
+  // Zápis 0 vyprázdni starý výslovný text; staré 999999 v predajni = kusy neznáme.
   it(
     "zápis 0 pri značke veľkosti aj čakajúcom Predaj skončil vyprázdni starý výslovný text; iný ručný text ostane; 999999 v predajni = kusy neznáme",
     async () => {
@@ -226,7 +226,7 @@ describe("stavový zápis pri dvoch skladoch: značka veľkosti a Predaj skonči
     TEST_TIMEOUT_MS,
   );
 
-  // Recenzia, nález 6: dokončenie po doprodaní sa zaloguje aj bez otvorenej karty.
+  // Dokončenie po doprodaní sa zaloguje aj bez otvorenej karty.
   it(
     "dokončenie Predaj skončil po doprodaní je v completedAfterSellOut aj keď kartu niekto medzitým vybavil",
     async () => {
@@ -249,7 +249,7 @@ describe("stavový zápis pri dvoch skladoch: značka veľkosti a Predaj skonči
     TEST_TIMEOUT_MS,
   );
 
-  // Recenzia 3, nález 3: karta vybavená človekom sa každú hodinu nezakladá
+  // Karta vybavená človekom sa každú hodinu nezakladá
   // znova; zmena kusov ju založí znova.
   it(
     "karta „kusy v predajni“ vybavená človekom: ďalší beh ju nezaloží znova, zmena kusov áno",
@@ -276,7 +276,7 @@ describe("stavový zápis pri dvoch skladoch: značka veľkosti a Predaj skonči
     TEST_TIMEOUT_MS,
   );
 
-  // Recenzia 3, nález 4: opakované uloženie toho istého rozhodnutia neskryje
+  // Opakované uloženie toho istého rozhodnutia neskryje
   // čakanie na doprodanie.
   it(
     "Predaj skončil čaká, rovnaké rozhodnutie uložené znova: po doprodaní sa karta zatvorí a dokončenie je v completedAfterSellOut",
@@ -297,7 +297,7 @@ describe("stavový zápis pri dvoch skladoch: značka veľkosti a Predaj skonči
     TEST_TIMEOUT_MS,
   );
 
-  // Recenzia 4, nález 2: vybavená karta „kusy v predajni“ neblokuje kartu
+  // Vybavená karta „kusy v predajni“ neblokuje kartu
   // nového obdobia rozhodnutia (Zrušiť značku a znova Predaj skončil).
   it(
     "Predaj skončil → karta → Vybavené → Zrušiť značku → znova Predaj skončil s rovnakými kusmi: karta vznikne, po doprodaní sa zatvorí a dokončenie je v completedAfterSellOut",

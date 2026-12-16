@@ -7,7 +7,7 @@ import type { ShoptetImportConfig } from "../src/modules/shoptet-writeback/confi
 import { insertTestSnapshot } from "./helpers/catalog.js";
 import { withCleanDb } from "./helpers/db.js";
 
-// Súbeh restocku a stavového zápisu (recenzia, nález 4): ručná značka veľkosti
+// Súbeh restocku a stavového zápisu: ručná značka veľkosti
 // alebo rozhodnutie Párovania, ktoré vzniknú medzi výberom kandidátov a
 // nahraním do Shoptetu, restock pred nahraním znova vyradí — inak by zapísal
 // 1000 cez značku, ktorú stavový zápis práve poslal (0).

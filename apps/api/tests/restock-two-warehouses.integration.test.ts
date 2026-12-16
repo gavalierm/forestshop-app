@@ -193,7 +193,7 @@ describe("automatika po veľkostiach — dva sklady", () => {
     expect((await selectRestockCandidates(db, NOW, COLUMN)).picked.map((c) => c.variantCode)).toEqual(["P/L", "P/M", "Z/M"]);
   });
 
-  // Recenzia, nález 1: starý restock zapisoval availabilityOutOfStock „Skladom".
+  // Starý restock zapisoval availabilityOutOfStock „Skladom".
   // Pri každom zápise 0 sa starý výslovný text vyprázdni tým istým importom ako pri zapnutí.
   it("vypnutie vyprázdni starý výslovný „Skladom“ / „Momentálne vypredané“ v oboch poliach; iný ručný text ostane a ohlási sa", async () => {
     await supplier("https://d.example/vyp", { availability: "unavailable", availabilityText: "nie je skladom" });
@@ -210,7 +210,7 @@ describe("automatika po veľkostiach — dva sklady", () => {
     ]);
   });
 
-  // Recenzia, nález 7: Zrušiť značku produktu zatvorí aj jeho karty.
+  // Zrušiť značku produktu zatvorí aj jeho karty.
   it("Zrušiť značku produktu zatvorí karty „produkt-nema:“ aj „predaj-skoncil-kusy:“", async () => {
     const [user] = await db.insert(users).values({ email: "c@forestshop.sk", passwordHash: "x", displayName: "C", role: "manazer" }).returning({ id: users.id });
     if (user === undefined) throw new Error("príprava zlyhala");
@@ -229,7 +229,7 @@ describe("automatika po veľkostiach — dva sklady", () => {
       "produkt-nema:INY": null,
     });
   });
-  // Recenzia 2, nález 4: zapínanie a vypínanie majú jeden spoločný strop na beh.
+  // Zapínanie a vypínanie majú jeden spoločný strop na beh.
   it("spoločný strop: zapínanie má prednosť, vypínanie dostane zvyšok; počty nad strop sú vo výsledku", async () => {
     await supplier("https://d.example/ma", { availability: "available" });
     for (const code of ["A/M", "A/L", "A/XL"]) await size("A", code, "https://d.example/ma", 0, 0);
@@ -258,7 +258,7 @@ describe("automatika po veľkostiach — dva sklady", () => {
     ]);
   });
 
-  // Recenzia 2, nález 5: každá zmena rozhodnutia z „Dodávateľ nemá skladom“ alebo
+  // Každá zmena rozhodnutia z „Dodávateľ nemá skladom“ alebo
   // „Predaj skončil“ (nielen Zrušiť značku) zatvorí karty produktu.
   it("zmena rozhodnutia z „Dodávateľ nemá skladom“ / „Predaj skončil“ na iné zatvorí karty produktu; rovnaké rozhodnutie nie", async () => {
     const [user] = await db.insert(users).values({ email: "d@forestshop.sk", passwordHash: "x", displayName: "D", role: "manazer" }).returning({ id: users.id });

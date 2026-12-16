@@ -115,7 +115,7 @@ describe("markStateSynced", () => {
     expect((await selectChangedStateDecisions(db, "stock")).productKeys).toEqual(["P5"]);
   });
 
-  // Recenzia 4, nález 1: rovnaké rozhodnutie uložené znova POČAS behu (tlačidlo
+  // Rovnaké rozhodnutie uložené znova POČAS behu (tlačidlo
   // Predaj skončil kliknuté druhýkrát) — beh ho nesmie označiť ako zapísané.
   it("rovnaké rozhodnutie uložené znova počas behu: beh produkt neoznačí ako zapísaný", async () => {
     await insertTestVariantForProduct(db, "P6", "P6", {});

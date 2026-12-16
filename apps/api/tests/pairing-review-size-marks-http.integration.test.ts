@@ -10,7 +10,7 @@ import { withCleanDb } from "./helpers/db.js";
 import { seedPairingReviewProduct as seedProduct } from "./helpers/pairing-review.js";
 
 // Ručné značky veľkostí: `GET /api/pairing-review/:productKey/sizes` a
-// `POST /api/pairing-review/:productKey/size-mark` (recenzia, nález 10).
+// `POST /api/pairing-review/:productKey/size-mark`.
 
 const HESLO = "test-heslo-abc"; // testovacie údaje, nie tajomstvo
 

@@ -194,7 +194,7 @@ it("vypnutie automatikou nie je ručné vypnutie ani po importe staršieho expor
   expect(await card("4859/58")).toBeUndefined();
 });
 
-// Východisko ručných vypnutí pri dvoch skladoch (recenzia, nález 2): riadok
+// Východisko ručných vypnutí pri dvoch skladoch: riadok
 // východiska sa spotrebuje, len keď je sklad dodávateľov nastavený, export ho
 // má a nie je prázdny. Prázdny sklad = karta v Upozorneniach; automatika pri
 // viacerých skladoch dovtedy nebeží.
@@ -262,7 +262,7 @@ it("nenastavený sklad nespotrebuje východisko; automatika pred východiskom ni
   expect(await runRestock({ db, now: at(-2 * HOUR + 60_000), config: CONFIG, importToShoptet: after })).toMatchObject({ status: "ok", codes: ["4859/56"] });
 });
 
-// Recenzia 3, nález 1: pri vypnutej automatike import východisko nespraví ani
+// Pri vypnutej automatike import východisko nespraví ani
 // nespotrebuje (nasadenie s vypnutou automatikou tesne pred pridaním skladu
 // dodávateľov); bežný pokles skladu dodávateľov sa rozpozná aj tak.
 it("vypnutá automatika: vyplnený sklad dodávateľov nespraví ani nespotrebuje východisko, pokles sa označí; po zapnutí ďalší import východisko spraví raz", async () => {
@@ -294,7 +294,7 @@ it("vypnutá automatika: vyplnený sklad dodávateľov nespraví ani nespotrebuj
   expect((await variant("4859/56"))?.manualOffAt).toBeNull();
 });
 
-// Recenzia 3, nález 3: kartu starých 999999, ktorú človek vybavil, ďalší import
+// Kartu starých 999999, ktorú človek vybavil, ďalší import
 // so zhodným zoznamom nezaloží znova; zmenený zoznam áno.
 it("karta 999999 vybavená človekom: rovnaký zoznam ju nezaloží znova, zmenený áno", async () => {
   const { db, ingest } = await setup();
@@ -323,7 +323,7 @@ it("karta 999999 vybavená človekom: rovnaký zoznam ju nezaloží znova, zmene
   expect(cards[1]?.details).toContain("4859/48, 4859/52");
 });
 
-// Staré 999999 v sklade predajne po pridaní skladu (recenzia, nález 8).
+// Staré 999999 v sklade predajne po pridaní skladu.
 it("hodnota ≥ 100000 v sklade predajne: jedna karta so zoznamom kódov; zatvorí sa, keď také hodnoty zmiznú", async () => {
   const { db, ingest } = await setup();
   const start = new Date();
@@ -343,7 +343,7 @@ it("hodnota ≥ 100000 v sklade predajne: jedna karta so zoznamom kódov; zatvor
   expect(cards[0]?.resolvedAt).toEqual(at(-HOUR));
 });
 
-// Recenzia 2, nález 1: skrytý produkt (hidden, blocked, …) je `discontinued`,
+// Skrytý produkt (hidden, blocked, …) je `discontinued`,
 // ale predaj veľkosti neskončil — ručná značka veľkosti musí ostať.
 it("skrytie produktu značku veľkosti nezruší; po zviditeľnení ju automatika nezapne a ukáže kartu", async () => {
   const { db, ingest, variant, card } = await setup();
@@ -372,7 +372,7 @@ it("skrytie produktu značku veľkosti nezruší; po zviditeľnení ju automatik
   expect((await card("4859/56"))?.resolvedAt).toBeNull();
 });
 
-// Recenzia 2, nález 2: značka z obdobia jedného skladu nemá v DB hodnotu skladu
+// Značka z obdobia jedného skladu nemá v DB hodnotu skladu
 // dodávateľov. Prvý export so skladmi, ktorý ju ukáže zapnutú, je ručné zapnutie.
 it("značka bez hodnoty skladu dodávateľov v DB: export s kladnou hodnotou ju zruší a kartu zatvorí", async () => {
   const { db, ingest, variant, card } = await setup();
@@ -395,7 +395,7 @@ it("značka bez hodnoty skladu dodávateľov v DB: export s kladnou hodnotou ju 
   }
 });
 
-// Recenzia 2, nález 3: prázdny sklad dodávateľov po východisku — rovnaká poistka
+// Prázdny sklad dodávateľov po východisku — rovnaká poistka
 // ako pred ním: poklesy sa neoznačia, karta, automatika nebeží.
 it("neskorší prázdny sklad dodávateľov nič neoznačí, otvorí kartu a zastaví automatiku; po vyplnení sa karta zatvorí", async () => {
   const { db, ingest, variant } = await setup();
