@@ -410,8 +410,10 @@ paths:
   z nastavenia `supplier_warehouse_settings.name` (Párovanie → Sklad
   dodávateľov, `GET/PUT /api/pairing-review/supplier-warehouse`): jeden sklad →
   `stock`; viac skladov + nastavený sklad, ktorý export má → `stock:<sklad>`;
-  inak (aj bez prijatého exportu) beh vráti `stopped`, NIČ nenahrá, založí kartu
-  `sklad_dodavatelov` a `shoptetWritebackJob` vyhodí (`job_run` = failure).
+  inak (aj bez prijatého exportu) NIČ nenahrá a založí kartu `sklad_dodavatelov`
+  (pri každom behu); ak čaká aspoň jedno rozhodnutie, beh vráti `stopped` a
+  `shoptetWritebackJob` vyhodí (`job_run` = failure) — bez čakajúcich
+  rozhodnutí je to `nothing_changed`, aby Plánovač nehlásil chybu každú hodinu.
   Linkový ani restock import skladový stĺpec nemajú — `csv.ts` to overí pri
   načítaní modulu (`assertNoStockColumn`). Nový zápis do Shoptetu so zásobou
   musí ísť cez `resolveStateStockColumn`, nikdy s pevným `stock`.
