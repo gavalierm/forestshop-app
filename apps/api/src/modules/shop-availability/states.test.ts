@@ -27,7 +27,7 @@ describe("round-trip zápis → import", () => {
   ];
 
   it.each(cases)("%s (%s, variantVisibility %s) → %s", (state, productVisibility, variantVisibility, expected) => {
-    const write = availabilityWrite(state);
+    const write = availabilityWrite(state, "stock");
     expect(
       deriveVariantState({
         stock: write.stock,
@@ -43,7 +43,7 @@ describe("round-trip zápis → import", () => {
   // (texty dá obchod z globálneho nastavenia), jediný zapisovaný text je
   // „Predaj skončil" (availabilityInStock vyprázdni vyprázdňovací import).
   it("zapisuje presne kanonické hodnoty — bez textov Skladom a Momentálne vypredané", () => {
-    expect(availabilityWrite("selling")).toEqual({ stock: 999999 });
+    expect(availabilityWrite("selling", "stock")).toEqual({ stock: 999999 });
     expect(availabilityWrite("sold_out")).toEqual({ stock: 0 });
     expect(availabilityWrite("sale_ended")).toEqual({ stock: 0, availabilityOutOfStock: "Predaj skončil" });
   });
@@ -54,6 +54,22 @@ describe("round-trip zápis → import", () => {
     expect(
       deriveVariantState({ stock: 0, inStockText: "Skladom", outOfStockText: "Predaj skončil", productVisibility: "detailOnly", variantVisibility: "1" }),
     ).toBe("discontinued");
+  });
+});
+
+// Rozhodnutie majiteľa 16. 12. 2026: pri viacerých skladoch je sklad
+// dodávateľov vypínač (1000 má / 0 nemá); pri jednom sklade ostáva 999999.
+// Rozhoduje skladový stĺpec (`resolveStateStockColumn`).
+describe("availabilityWrite podľa skladového stĺpca", () => {
+  it("viac skladov: predáva sa = 1000 v sklade dodávateľov, vypredané aj ukončené 0", () => {
+    expect(availabilityWrite("selling", "stock:Dodávatelia")).toEqual({ stock: 1000 });
+    expect(availabilityWrite("sold_out", "stock:Dodávatelia")).toEqual({ stock: 0 });
+    expect(availabilityWrite("sale_ended", "stock:Dodávatelia")).toEqual({ stock: 0, availabilityOutOfStock: "Predaj skončil" });
+  });
+
+  it("zásoba 1000 v sklade dodávateľov sa pri importe číta ako predáva sa (súčet aj so zápornou predajňou)", () => {
+    const write = availabilityWrite("selling", "stock:Dodávatelia");
+    expect(deriveVariantState({ stock: write.stock - 3, inStockText: "", outOfStockText: "", productVisibility: "visible", variantVisibility: "1" })).toBe("sellable");
   });
 });
 

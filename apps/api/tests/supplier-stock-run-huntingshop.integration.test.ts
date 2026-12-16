@@ -104,7 +104,7 @@ describe("beh dodávateľského skladu — issue 585: huntingshop.eu per-veľkos
     // Jednoveľkostný produkt: plošný riadok ako doteraz.
     expect(await availabilityOf(OLEJ, "")).toBe("available");
 
-    const { picked } = await selectRestockCandidates(db, NOW);
+    const { picked } = await selectRestockCandidates(db, NOW, "stock");
     expect(picked.map((c) => c.variantCode).sort()).toEqual(["62780/42", "62780/45", "62794/M", "olej4796"]);
   });
 
@@ -127,7 +127,7 @@ describe("beh dodávateľského skladu — issue 585: huntingshop.eu per-veľkos
     expect(rows[0]?.ok).toBe(false);
     expect(rows[0]?.availability).toBe("unknown");
     expect(rows[0]?.error).toMatch(/bez výberu veľkosti/);
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 
   // Code review issue 585: odkaz z Párovania/Vyhľadať (`product_supplier_link_override`)
@@ -151,7 +151,7 @@ describe("beh dodávateľského skladu — issue 585: huntingshop.eu per-veľkos
     expect(await availabilityOf(TRACKER, "43")).toBe("unavailable");
     expect(await availabilityOf(TRACKER, "44")).toBe("unavailable");
     expect(await availabilityOf(TRACKER, "42")).toBe("available");
-    const { picked } = await selectRestockCandidates(db, NOW);
+    const { picked } = await selectRestockCandidates(db, NOW, "stock");
     expect(picked.map((c) => c.variantCode)).toEqual(["62780ovr/42"]);
   });
 
@@ -164,6 +164,6 @@ describe("beh dodávateľského skladu — issue 585: huntingshop.eu per-veľkos
     await runSupplierStock({ db, now: NOW, sleep: noSleep, fetchPage });
 
     expect(await availabilityOf(TRACKER, "")).toBe("unknown");
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 });

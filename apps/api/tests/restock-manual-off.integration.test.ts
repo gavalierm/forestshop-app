@@ -142,7 +142,7 @@ it("veľkosť vypnutá, hoci ju dodávateľ má: značka + karta, restock ju nez
   // Dodávateľ má neskôr aj 60 → restock zapne 60 (vypnutie podľa dodávateľa),
   // nikdy nie ručne vypnutú 58.
   await db.update(supplierStock).set({ availability: "available" }).where(eq(supplierStock.sizeLabel, "60"));
-  const { picked } = await selectRestockCandidates(db, NOW2);
+  const { picked } = await selectRestockCandidates(db, NOW2, "stock");
   expect(picked.map((c) => c.variantCode)).toContain("4859/60");
   expect(picked.map((c) => c.variantCode)).not.toContain("4859/58");
 
@@ -221,7 +221,7 @@ it("východisko: prvý import po nasadení označí vypredanú veľkosť, ktorú
   await ingest(withField(soldOut, "4859/46", "stock", "6"), NOW2);
   expect(await variant("4859/60")).toEqual({ state: "out_of_stock", manualOffAt: null });
   expect(await card("4859/60")).toBeUndefined();
-  const { picked } = await selectRestockCandidates(db, NOW2);
+  const { picked } = await selectRestockCandidates(db, NOW2, "stock");
   expect(picked.map((c) => c.variantCode)).toContain("4859/60");
   expect(picked.map((c) => c.variantCode)).not.toContain("4859/58");
 
@@ -233,7 +233,10 @@ it("východisko: prvý import po nasadení označí vypredanú veľkosť, ktorú
 
 // Pokles zásoby po zápise „Nie je skladom" z Párovania je vlastné rozhodnutie
 // appky, nie ručné vypnutie — restock ho smie zapnúť ako doteraz.
-it("pokles zásoby produktu s rozhodnutím Párovania „Nie je skladom“ značku nevyrobí", async () => {
+// Ručná značka produktu (rozhodnutie Párovania) má prednosť pred automatikou
+// (rozhodnutie majiteľa 16. 12. 2026): pokles je vlastný zápis appky, značku
+// veľkosti nevyrobí, ale automatika veľkosť ani nezapne.
+it("pokles zásoby produktu s rozhodnutím Párovania „Dodávateľ nemá skladom“ značku nevyrobí a automatika ho nezapne", async () => {
   const { db, ingest, variant, card } = await setup();
   await ingest(SELLING_58_60, NOW1);
   await db.insert(supplierStock).values({ ...SUPPLIER_ROW, sizeLabel: "58", availability: "available", checkedAt: NOW2, confirmedAt: new Date(NOW2.getTime() - 3_600_000) });
@@ -248,7 +251,7 @@ it("pokles zásoby produktu s rozhodnutím Párovania „Nie je skladom“ znač
   await ingest(withField(SELLING_58_60, "4859/58", "stock", "0"), NOW2);
   expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
   expect(await card("4859/58")).toBeUndefined();
-  expect((await selectRestockCandidates(db, NOW2)).picked.map((c) => c.variantCode)).toContain("4859/58");
+  expect((await selectRestockCandidates(db, NOW2, "stock")).picked.map((c) => c.variantCode)).not.toContain("4859/58");
 });
 
 // Východisko označí PRESNE to, čo by restock v tej chvíli zapol (spoločné
@@ -275,7 +278,7 @@ it("východisko = podmienky restocku: vynechá feed „in stock“ aj uložený 
   expect(await card("4859/58")).toBeUndefined();
   expect(await card("4859/60")).toBeUndefined();
   // Restock ich nezapne tiež — východisko a výber kandidátov sa nerozišli.
-  const picked = (await selectRestockCandidates(db, NOW1)).picked.map((c) => c.variantCode);
+  const picked = (await selectRestockCandidates(db, NOW1, "stock")).picked.map((c) => c.variantCode);
   expect(picked).not.toContain("4859/58");
   expect(picked).not.toContain("4859/60");
 });
@@ -311,7 +314,7 @@ it("Vybavené na karte vypnutej veľkosti zruší značku, restock ju smie zapn�
   if (open === undefined) throw new Error("karta chýba");
   expect(await resolveUpozornenie(db, { id: open.id, resolvedByUserId: user.id, now: NOW3 })).toBe(true);
   expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
-  expect((await selectRestockCandidates(db, NOW3)).picked.map((c) => c.variantCode)).toContain("4859/58");
+  expect((await selectRestockCandidates(db, NOW3, "stock")).picked.map((c) => c.variantCode)).toContain("4859/58");
 
   // Ďalší import bez nového poklesu zásoby: značka ani nová karta nevznikne.
   await ingest(withField(dropped, "4859/46", "stock", "6"), NOW3);

@@ -37,7 +37,7 @@ describe("selectChangedStateDecisions", () => {
   });
 
   it("returns no rows when there are no decisions at all", async () => {
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.productKeys).toEqual([]);
     expect(result.rows).toEqual([]);
   });
@@ -54,7 +54,7 @@ describe("selectChangedStateDecisions", () => {
       updatedAt: new Date("2026-01-02T00:00:00Z"),
     });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.productKeys).toEqual(["P1"]);
     expect(result.rows).toHaveLength(2);
     expect(result.rows).toEqual(
@@ -82,7 +82,7 @@ describe("selectChangedStateDecisions", () => {
       ["PU", "PX", "PH", "PB"].map((productKey) => ({ productKey, status: "unavailable" as const, url: null, decidedBy: userId, decidedAt: at, updatedAt: at })),
     );
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect([...result.rows].sort((a, b) => a.code.localeCompare(b.code))).toEqual([
       { productKey: "PB", code: "PB/S", pairCode: "3", ...SOLD_OUT },
       { productKey: "PH", code: "PH", pairCode: "", ...SOLD_OUT },
@@ -103,7 +103,7 @@ describe("selectChangedStateDecisions", () => {
       ["PW", "PK"].map((productKey) => ({ productKey, status: "discontinued" as const, url: null, decidedBy: userId, decidedAt: at, updatedAt: at })),
     );
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.rows.map((r) => r.code)).toEqual(["PK"]);
     expect(result.productKeys).toEqual(["PK"]);
     expect(result.noopProductKeys).toEqual([]);
@@ -139,7 +139,7 @@ describe("selectChangedStateDecisions", () => {
       updatedAt: new Date("2026-01-02T00:00:00Z"),
     });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     const visible = result.rows.filter((r) => r.variantVisibility === "1").map((r) => r.code);
     expect(visible).toEqual(["PD/L"]);
     expect(result.rows).toHaveLength(5);
@@ -155,7 +155,7 @@ describe("selectChangedStateDecisions", () => {
     await insertTestVariantForProduct(db, "PV", "PV/XL", { pairCode: "4", sizeLabel: "XL", variantVisibility: "", exportRow: 2 });
     await db.insert(pairingDecisions).values({ productKey: "PV", status: "discontinued", url: null, decidedBy: userId, decidedAt: new Date("2026-01-02T00:00:00Z"), updatedAt: new Date("2026-01-02T00:00:00Z") });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.rows.filter((r) => r.variantVisibility === "1").map((r) => r.code)).toEqual(["PV/XL"]);
   });
 
@@ -165,7 +165,7 @@ describe("selectChangedStateDecisions", () => {
     await insertTestVariantForProduct(db, "PN", "PN/L", { pairCode: "5", sizeLabel: "L", variantVisibility: "0", exportRow: 23, state: "discontinued" });
     await db.insert(pairingDecisions).values({ productKey: "PN", status: "discontinued", url: null, decidedBy: userId, decidedAt: new Date("2026-01-02T00:00:00Z"), updatedAt: new Date("2026-01-02T00:00:00Z") });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.rows.filter((r) => r.variantVisibility === "1").map((r) => r.code)).toEqual(["PN/M"]);
   });
 
@@ -183,7 +183,7 @@ describe("selectChangedStateDecisions", () => {
       { productKey: "PE", status: "discontinued", url: null, decidedBy: userId, decidedAt: at, updatedAt: at },
     ]);
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect([...result.clearRows].sort((a, b) => a.code.localeCompare(b.code))).toEqual([
       { productKey: "PC", code: "PC/L", field: "availabilityInStock" },
       { productKey: "PC", code: "PC/S", field: "availabilityInStock" },
@@ -207,7 +207,7 @@ describe("selectChangedStateDecisions", () => {
     const at = new Date("2026-01-02T00:00:00Z");
     await db.insert(pairingDecisions).values({ productKey: "PQ", status: "unavailable", url: null, decidedBy: userId, decidedAt: at, updatedAt: at });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.rows.map((r) => r.code)).toEqual(["PQ/L", "PQ/M", "PQ/S", "PQ/XL"]);
     for (const row of result.rows) expect(row).toEqual({ productKey: "PQ", code: row.code, pairCode: "7", ...SOLD_OUT });
     expect(result.clearRows.map((r) => [r.field, r.code])).toEqual([
@@ -232,7 +232,7 @@ describe("selectChangedStateDecisions", () => {
       updatedAt: new Date("2026-01-02T00:00:00Z"),
     });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     // obe dnes viditeľné, rovnaké poradie v exporte → prvá podľa kódu (M)
     expect(result.rows).toEqual([
       { productKey: "PHD", code: "PHD/M", pairCode: "3", ...SALE_ENDED, variantVisibility: "1" },
@@ -251,7 +251,7 @@ describe("selectChangedStateDecisions", () => {
       updatedAt: new Date("2026-01-02T00:00:00Z"),
     });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.rows).toEqual([{ productKey: "P2", code: "P2", pairCode: "", ...SALE_ENDED, productVisibility: "detailOnly" }]);
   });
 
@@ -266,7 +266,7 @@ describe("selectChangedStateDecisions", () => {
       updatedAt: new Date("2026-01-02T00:00:00Z"),
     });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.productKeys).toEqual([]);
   });
 
@@ -282,7 +282,7 @@ describe("selectChangedStateDecisions", () => {
       stateSyncedAt: new Date("2026-01-02T00:00:00Z"),
     });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.productKeys).toEqual([]);
   });
 
@@ -298,7 +298,7 @@ describe("selectChangedStateDecisions", () => {
       stateSyncedAt: new Date("2026-01-01T00:00:00Z"),
     });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.productKeys).toEqual(["P5"]);
   });
 
@@ -324,7 +324,7 @@ describe("selectChangedStateDecisions", () => {
       updatedAt: new Date("2026-01-01T00:00:00Z"),
     });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.productKeys).toEqual([]);
     expect(result.rows).toEqual([]);
   });
@@ -352,7 +352,7 @@ describe("selectChangedStateDecisions", () => {
       },
     ]);
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     expect(result.productKeys).toEqual(["P8"]);
 
     const all = await db.select().from(pairingDecisions).where(eq(pairingDecisions.productKey, "P7"));
@@ -378,7 +378,7 @@ describe("selectChangedStateDecisions", () => {
       updatedAt: new Date("2026-01-02T00:00:00Z"),
     });
 
-    const result = await selectChangedStateDecisions(db);
+    const result = await selectChangedStateDecisions(db, "stock");
     // jediný živý variant je zároveň ten viditeľný (výber len zo živých)
     expect(result.rows).toEqual([
       { productKey: "P465S", code: "P465S/LIVE", pairCode: "7", ...SALE_ENDED, productVisibility: "detailOnly", variantVisibility: "1" },

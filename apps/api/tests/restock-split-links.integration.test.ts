@@ -96,7 +96,7 @@ describe("restock kandidáti — split per-veľkosť linky (issue 423)", () => {
     await seedSplitVariant({ split: true, internalNote: null });
     await seedBlanketSupplierStock(SPLIT_URL, "available");
 
-    const { picked } = await selectRestockCandidates(db, NOW);
+    const { picked } = await selectRestockCandidates(db, NOW, "stock");
     expect(picked.map((c) => c.variantCode)).toEqual(["SPLIT/L"]);
     expect(picked[0]?.supplierLink).toBe(SPLIT_URL);
   });
@@ -105,7 +105,7 @@ describe("restock kandidáti — split per-veľkosť linky (issue 423)", () => {
     await seedSplitVariant({ split: false, internalNote: null });
     await seedBlanketSupplierStock(SPLIT_URL, "available");
 
-    const { picked } = await selectRestockCandidates(db, NOW);
+    const { picked } = await selectRestockCandidates(db, NOW, "stock");
     expect(picked).toEqual([]);
   });
 
@@ -117,7 +117,7 @@ describe("restock kandidáti — split per-veľkosť linky (issue 423)", () => {
     // the PRODUCT link's supplier row is what must drive the candidate
     await seedBlanketSupplierStock(PRODUCT_URL, "available");
 
-    const { picked } = await selectRestockCandidates(db, NOW);
+    const { picked } = await selectRestockCandidates(db, NOW, "stock");
     expect(picked.map((c) => c.variantCode)).toEqual(["SPLIT/L"]);
     expect(picked[0]?.supplierLink).toBe(PRODUCT_URL);
   });
@@ -126,7 +126,7 @@ describe("restock kandidáti — split per-veľkosť linky (issue 423)", () => {
     await seedSplitVariant({ split: true, internalNote: null });
     await seedBlanketSupplierStock(SPLIT_URL, "unavailable");
 
-    const { picked } = await selectRestockCandidates(db, NOW);
+    const { picked } = await selectRestockCandidates(db, NOW, "stock");
     expect(picked).toEqual([]);
   });
 });

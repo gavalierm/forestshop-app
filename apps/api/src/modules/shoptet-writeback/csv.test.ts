@@ -67,7 +67,7 @@ describe("buildWritebackCsv", () => {
   });
 });
 
-const SELLING = availabilityWrite("selling");
+const SELLING = availabilityWrite("selling", "stock");
 const SOLD_OUT = availabilityWrite("sold_out");
 const SALE_ENDED = availabilityWrite("sale_ended");
 
@@ -264,10 +264,19 @@ describe("buildStatesCsv — e-shop s viacerými skladmi", () => {
 // Restock ide rovnako ako stavový zápis: pri viacerých skladoch zásoba LEN do
 // `stock:<sklad dodávateľov>`, nikdy do `stock` (predajňa).
 describe("buildRestockCsv — e-shop s viacerými skladmi", () => {
-  it("zapíše zásobu do stock:<sklad dodávateľov> a nikdy do stock", () => {
-    const csv = buildRestockCsv([{ code: "A1", pairCode: "77", ...SELLING }], "stock:Dodávatelia");
+  // Rozhodnutie majiteľa 16. 12. 2026: sklad dodávateľov je vypínač — „predáva
+  // sa" = 1000, vypnutie automatikou = 0 v tom istom súbore.
+  it("zapíše zásobu do stock:<sklad dodávateľov> a nikdy do stock: predáva sa 1000, vypnutie 0", () => {
+    const column = "stock:Dodávatelia" as const;
+    const csv = buildRestockCsv(
+      [
+        { code: "A1", pairCode: "77", ...availabilityWrite("selling", column) },
+        { code: "A2", pairCode: "77", ...availabilityWrite("sold_out") },
+      ],
+      column,
+    );
     const lines = csv.toString("utf8").slice(1).split("\r\n").filter(Boolean);
-    expect(lines).toEqual(["code;pairCode;stock:Dodávatelia", "A1;77;999999"]);
+    expect(lines).toEqual(["code;pairCode;stock:Dodávatelia", "A1;77;1000", "A2;77;0"]);
   });
 
   it("odmietne skladový stĺpec bez názvu skladu", () => {

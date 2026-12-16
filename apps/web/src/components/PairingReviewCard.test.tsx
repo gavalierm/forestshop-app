@@ -289,7 +289,7 @@ it("📦 Dodávateľ nemá skladom / 🚫 Už sa nebude predávať v PANELI odo�
   });
 });
 
-it("už rozhodnutý produkt (terminálny stav) ukáže odznak + vysvetľujúcu poznámku o nočnej automatike + '↩ Vrátiť'; klik odošle {status:'revert'}", async () => {
+it("už rozhodnutý produkt (ručná značka) ukáže odznak + poznámku o nočnej automatike a prednosti značky + 'Zrušiť značku'; klik odošle {status:'revert'}", async () => {
   sendPairingDecision.mockResolvedValue(undefined);
   const onDecided = vi.fn();
   render(<PairingReviewCard item={DECIDED_UNAVAILABLE_ITEM} role="manazer" onDecided={onDecided} onSessionExpired={() => {}} />);
@@ -300,6 +300,8 @@ it("už rozhodnutý produkt (terminálny stav) ukáže odznak + vysvetľujúcu p
   expect(screen.queryByTestId("pairing-review-change-PR-3")).toBeNull();
   // issue 398 — vysvetlenie, že reálne prepnutie robí nočná automatika.
   expect(screen.getByTestId("pairing-review-terminal-note-PR-3").textContent).toContain("nočná automatika");
+  expect(screen.getByTestId("pairing-review-terminal-note-PR-3").textContent).toContain("Značka má prednosť");
+  expect(screen.getByTestId("pairing-review-revert-PR-3").textContent).toBe("Zrušiť značku");
 
   fireEvent.click(screen.getByTestId("pairing-review-revert-PR-3"));
   await waitFor(() => {

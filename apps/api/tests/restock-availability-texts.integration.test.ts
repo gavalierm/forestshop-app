@@ -138,7 +138,7 @@ describe("Vypredané → Skladom: texty dostupnosti", () => {
 
     const result = await runRestock({ db, now: NOW, config: CONFIG, importToShoptet: capturingImport });
 
-    expect(result).toEqual({ status: "ok", switched: 1, overLimit: 0, codes: ["T1"], customAvailabilityTextCodes: ["T1"], warnings: [] });
+    expect(result).toEqual({ status: "ok", switched: 1, overLimit: 0, codes: ["T1"], switchedOff: 0, offCodes: [], customAvailabilityTextCodes: ["T1"], warnings: [] });
     expect(uploads).toEqual(["code;pairCode;stock\r\nT1;;999999\r\n"]);
     expect(await db.select().from(restockEvents)).toHaveLength(1);
   });
@@ -197,7 +197,7 @@ describe("Vypredané → Skladom: texty dostupnosti", () => {
       // „Do 3 dní" (Q1) je iný ručný text — nevyprázdni sa
       { csv: "code;availabilityOutOfStock\r\nQ2;\r\n", applyEmptyValues: true },
     ]);
-    expect(result).toEqual({ status: "ok", switched: 2, overLimit: 0, codes: ["Q1", "Q2"], customAvailabilityTextCodes: ["Q1"], warnings: [] });
+    expect(result).toEqual({ status: "ok", switched: 2, overLimit: 0, codes: ["Q1", "Q2"], switchedOff: 0, offCodes: [], customAvailabilityTextCodes: ["Q1"], warnings: [] });
   });
 
   // Idempotencia predobjednávky: po úspešnom vyprázdnení ďalší katalógový
@@ -231,7 +231,7 @@ describe("Vypredané → Skladom: texty dostupnosti", () => {
     expect(result).toMatchObject({ status: "ok", codes: ["Q3"], warnings: [] });
     await importCatalogAfterWrite("Q3", clearedInStock(uploads, "Q3") ? "" : "Predobjednávka");
 
-    expect((await selectRestockCandidates(db, NOW)).picked).toEqual([]);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toEqual([]);
   });
 
   it("pri zlyhanom vyprázdnení predobjednávky je varovanie a variant ostane kandidátom na ďalší beh", async () => {
@@ -249,6 +249,6 @@ describe("Vypredané → Skladom: texty dostupnosti", () => {
     // text v Shoptete ostal → import katalógu ho prečíta znova
     await importCatalogAfterWrite("Q4", "Predobjednávka");
 
-    expect((await selectRestockCandidates(db, NOW)).picked.map((c) => [c.variantCode, c.reason])).toEqual([["Q4", "preorder"]]);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked.map((c) => [c.variantCode, c.reason])).toEqual([["Q4", "preorder"]]);
   });
 });

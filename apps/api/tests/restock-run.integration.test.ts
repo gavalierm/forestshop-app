@@ -135,7 +135,7 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedVariant("16707/L-X", { productKey: "prod-16707", sizeLabel: "L-X" });
     await seedVariant("16707/S-M", { productKey: "prod-16707", sizeLabel: "S-M" });
 
-    const { picked } = await selectRestockCandidates(db, NOW);
+    const { picked } = await selectRestockCandidates(db, NOW, "stock");
 
     expect(picked.map((c) => c.variantCode)).toEqual(["16707/L-X"]);
   });
@@ -155,7 +155,7 @@ describe("prepínanie Vypredané → Skladom", () => {
       await seedVariant(code, { productVisibility: visibility });
     }
 
-    const { picked } = await selectRestockCandidates(db, NOW);
+    const { picked } = await selectRestockCandidates(db, NOW, "stock");
 
     expect(picked).toHaveLength(0);
   });
@@ -164,14 +164,14 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedSupplierStock();
     await seedVariant("C1", { state: "sellable" });
 
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 
   it("neprepne produkt s ukončeným predajom", async () => {
     await seedSupplierStock();
     await seedVariant("D1", { state: "discontinued" });
 
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 
   // issue 526 — jadro úlohy: predobjednávka (stav `sellable`, text
@@ -192,7 +192,7 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedSupplierStock();
     await seedVariant("P2", { state: "sellable", availabilityText: "Skladom" });
 
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 
   // Jednotlivo vypnutá predobjednávková veľkosť je `discontinued` (vypnutie sa
@@ -202,7 +202,7 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedSupplierStock();
     await seedVariant("P3", { state: "discontinued", availabilityText: "Predobjednávka" });
 
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 
   // `detailOnly` predobjednávka je `sellable`, ale majiteľ ju vedome nepredáva
@@ -216,7 +216,7 @@ describe("prepínanie Vypredané → Skladom", () => {
       productVisibility: "detailOnly",
     });
 
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 
   // issue 526 review: feed-guard (issue 226) sa NEAPLIKUJE na predobjednávku —
@@ -234,7 +234,7 @@ describe("prepínanie Vypredané → Skladom", () => {
       fetchedAt: NOW,
     });
 
-    expect((await selectRestockCandidates(db, NOW)).picked.map((c) => c.variantCode)).toEqual(["P5"]);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked.map((c) => c.variantCode)).toEqual(["P5"]);
   });
 
   // Overovací zoznam musí ukázať PRESNE to, čo beh prepne — vrátane
@@ -243,7 +243,7 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedSupplierStock();
     await seedVariant("P6", { state: "sellable", availabilityText: "Predobjednávka" });
 
-    const zoznam = await listRestockWaiting(db, NOW, { limit: 50, offset: 0 });
+    const zoznam = await listRestockWaiting(db, NOW, { limit: 50, offset: 0 }, "stock");
     expect(zoznam.rows.map((r) => r.variantCode)).toEqual(["P6"]);
   });
 
@@ -261,7 +261,7 @@ describe("prepínanie Vypredané → Skladom", () => {
       productKey: "prod-P10",
     });
 
-    const zoznam = await listRestockWaiting(db, NOW, { limit: 50, offset: 0 });
+    const zoznam = await listRestockWaiting(db, NOW, { limit: 50, offset: 0 }, "stock");
     const byCode = new Map(zoznam.rows.map((r) => [r.variantCode, r.reason]));
     expect(byCode.get("P9")).toBe("out_of_stock");
     expect(byCode.get("P10")).toBe("preorder");
@@ -274,7 +274,7 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedSupplierStock();
     await seedVariant("P7", { state: "sellable", availabilityText: "Tovar na predobjednávku" });
 
-    expect((await selectRestockCandidates(db, NOW)).picked.map((c) => c.variantCode)).toEqual(["P7"]);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked.map((c) => c.variantCode)).toEqual(["P7"]);
   });
 
   // issue 526 review: český tvar „Předobjednávka" (ř ≠ r) má vlastný marker
@@ -283,7 +283,7 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedSupplierStock();
     await seedVariant("P8", { state: "sellable", availabilityText: "Předobjednávka" });
 
-    expect((await selectRestockCandidates(db, NOW)).picked.map((c) => c.variantCode)).toEqual(["P8"]);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked.map((c) => c.variantCode)).toEqual(["P8"]);
   });
 
   // Obchod riadený zásobou (3. 12. 2026): kanonický riadok „predáva sa" a nič
@@ -306,7 +306,7 @@ describe("prepínanie Vypredané → Skladom", () => {
       { csv: "code;pairCode;stock\r\nA9;;999999\r\n", applyEmptyValues: false },
       { csv: "code;availabilityInStock\r\nA9;\r\n", applyEmptyValues: true },
     ]);
-    expect(result).toEqual({ status: "ok", switched: 1, overLimit: 0, codes: ["A9"], customAvailabilityTextCodes: [], warnings: [] });
+    expect(result).toEqual({ status: "ok", switched: 1, overLimit: 0, codes: ["A9"], switchedOff: 0, offCodes: [], customAvailabilityTextCodes: [], warnings: [] });
     // Zásoba aj v našej DB (stav ostáva na importe) — ďalší import tak zachytí
     // pokles, ak niekto veľkosť hneď ručne vypne.
     const [row] = await db.select({ stock: variants.stock, state: variants.state }).from(variants).where(eq(variants.code, "A9"));
@@ -332,11 +332,12 @@ describe("prepínanie Vypredané → Skladom", () => {
       await insertTestSnapshot(db, { fetchedAt: LATER, columns: ["code", "stock:Predajňa", "stock:Dodávatelia"], stockWarehouses: ["Predajňa", "Dodávatelia"] });
     });
 
-    it("zapíše zásobu do stock:<sklad dodávateľov>, nikdy do stock", async () => {
+    // Rozhodnutie majiteľa 16. 12. 2026: sklad dodávateľov je vypínač, „predáva sa" = 1000.
+    it("zapíše zásobu do stock:<sklad dodávateľov>, nikdy do stock: 1000", async () => {
       expect(await saveSupplierWarehouseName(db, "Dodávatelia", LATER)).toEqual({ ok: true, name: "Dodávatelia" });
       const result = await runRestock({ db, now: LATER, config: CONFIG, importToShoptet: importFn });
       expect(result).toMatchObject({ status: "ok", switched: 1, codes: ["W1"] });
-      expect(uploads).toEqual(["code;pairCode;stock:Dodávatelia\r\nW1;;999999\r\n"]);
+      expect(uploads).toEqual(["code;pairCode;stock:Dodávatelia\r\nW1;;1000\r\n"]);
     });
 
     it("bez nastaveného skladu dodávateľov nenahrá nič a vráti dôvod", async () => {
@@ -354,8 +355,8 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedVariant("M1", { manualOffAt: new Date(NOW.getTime() - 7_200_000) });
     await seedVariant("M2");
 
-    expect((await selectRestockCandidates(db, NOW)).picked.map((c) => c.variantCode)).toEqual(["M2"]);
-    expect((await listRestockWaiting(db, NOW, { limit: 50, offset: 0 })).rows.map((r) => r.variantCode)).toEqual(["M2"]);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked.map((c) => c.variantCode)).toEqual(["M2"]);
+    expect((await listRestockWaiting(db, NOW, { limit: 50, offset: 0 }, "stock")).rows.map((r) => r.variantCode)).toEqual(["M2"]);
   });
 
   // Zmiešaný starý ukončený tvar: stav `out_of_stock` (pri zásobe 0 sa ukáže
@@ -368,37 +369,37 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedVariant("K3", { state: "sellable", availabilityText: "Predobjednávka", availabilityInStockText: "Predaj skončil" });
     await seedVariant("K4", { availabilityText: "Momentálne vypredané" });
 
-    expect((await selectRestockCandidates(db, NOW)).picked.map((c) => c.variantCode)).toEqual(["K4"]);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked.map((c) => c.variantCode)).toEqual(["K4"]);
   });
 
   it("neprepne variant, ktorý zmizol z exportu", async () => {
     await seedSupplierStock();
     await seedVariant("E1", { missingSince: NOW });
 
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 
   it("neprepne na základe nečitateľnej stránky ani zlyhanej kontroly", async () => {
     await seedSupplierStock({ availability: "unknown", confirmedAt: null });
     await seedVariant("F1");
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
 
     await db.update(supplierStock).set({ ok: false, availability: "available" }).where(eq(supplierStock.link, LINK));
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 
   it("neprepne na základe zastaraného potvrdenia", async () => {
     await seedSupplierStock({ confirmedAt: new Date(NOW.getTime() - 49 * 3_600_000) });
     await seedVariant("G1");
 
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 
   it("neprepne produkt bez dodávateľskej linky", async () => {
     await seedSupplierStock();
     await seedVariant("H1", { internalNote: "Soxland (bez odkazu)" });
 
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 
   // Rozhodnutie majiteľa: najviac 50 za beh, zvyšok počká a appka to napíše.
@@ -442,12 +443,12 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedSupplierStock();
     for (let i = 0; i < 5; i += 1) await seedVariant(`W${String(i)}`);
 
-    const prva = await listRestockWaiting(db, NOW, { limit: 2, offset: 0 });
+    const prva = await listRestockWaiting(db, NOW, { limit: 2, offset: 0 }, "stock");
     expect(prva.total).toBe(5);
     expect(prva.rows).toHaveLength(2);
     expect(prva.suppliers).toEqual([{ name: "Dodávateľ", count: 5 }]);
 
-    const druha = await listRestockWaiting(db, NOW, { limit: 2, offset: 2 });
+    const druha = await listRestockWaiting(db, NOW, { limit: 2, offset: 2 }, "stock");
     expect(druha.rows.map((r) => r.variantCode)).not.toEqual(prva.rows.map((r) => r.variantCode));
   });
 
@@ -465,7 +466,7 @@ describe("prepínanie Vypredané → Skladom", () => {
       fetchedAt: NOW,
     });
 
-    const zoznam = await listRestockWaiting(db, NOW, { limit: 50, offset: 0 });
+    const zoznam = await listRestockWaiting(db, NOW, { limit: 50, offset: 0 }, "stock");
     expect(zoznam.total).toBe(2);
     expect(
       Object.fromEntries(zoznam.rows.map((r) => [r.variantCode, r.ourUrl])),
@@ -481,8 +482,8 @@ describe("prepínanie Vypredané → Skladom", () => {
     await db.update(products).set({ supplier: "Iný" }).where(eq(products.key, "prod-X1"));
     await seedVariant("X2");
 
-    expect((await listRestockWaiting(db, NOW, { limit: 50, offset: 0, supplier: "Iný" })).total).toBe(1);
-    expect((await listRestockWaiting(db, NOW, { limit: 50, offset: 0, supplier: "Dodávateľ" })).total).toBe(1);
+    expect((await listRestockWaiting(db, NOW, { limit: 50, offset: 0, supplier: "Iný" }, "stock")).total).toBe(1);
+    expect((await listRestockWaiting(db, NOW, { limit: 50, offset: 0, supplier: "Dodávateľ" }, "stock")).total).toBe(1);
   });
 
   // Zoznam, podľa ktorého sa majiteľ rozhoduje, sa nesmie rozísť s výberom
@@ -491,7 +492,7 @@ describe("prepínanie Vypredané → Skladom", () => {
     await seedSupplierStock();
     await seedVariant("Y1", { productVisibility: "detailOnly" });
 
-    expect((await listRestockWaiting(db, NOW, { limit: 50, offset: 0 })).total).toBe(0);
+    expect((await listRestockWaiting(db, NOW, { limit: 50, offset: 0 }, "stock")).total).toBe(0);
   });
 
   it("bez kandidátov do Shoptetu vôbec nesiahne", async () => {
@@ -516,7 +517,7 @@ describe("prepínanie Vypredané → Skladom", () => {
       fetchedAt: NOW,
     });
 
-    expect((await selectRestockCandidates(db, NOW)).picked).toHaveLength(0);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked).toHaveLength(0);
   });
 
   it("VYBERIE kandidáta, ktorého feed potvrdzuje 'vypredané' (zhoda, nie rozpor)", async () => {
@@ -529,14 +530,14 @@ describe("prepínanie Vypredané → Skladom", () => {
       fetchedAt: NOW,
     });
 
-    expect((await selectRestockCandidates(db, NOW)).picked.map((c) => c.variantCode)).toEqual(["Z2"]);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked.map((c) => c.variantCode)).toEqual(["Z2"]);
   });
 
   it("kandidát bez feed riadku (mimo feedu) sa vyberie ako predtým — chýbajúci signál nie je rozpor", async () => {
     await seedSupplierStock();
     await seedVariant("Z3");
 
-    expect((await selectRestockCandidates(db, NOW)).picked.map((c) => c.variantCode)).toEqual(["Z3"]);
+    expect((await selectRestockCandidates(db, NOW, "stock")).picked.map((c) => c.variantCode)).toEqual(["Z3"]);
   });
 
   // issue 329 — história prepnutí teraz nesie aj odkaz na náš produkt z

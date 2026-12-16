@@ -71,9 +71,9 @@ describe("markStateSynced", () => {
       updatedAt: new Date("2026-01-01T00:00:00Z"),
     });
 
-    expect((await selectChangedStateDecisions(db)).productKeys).toEqual(["P3"]);
+    expect((await selectChangedStateDecisions(db, "stock")).productKeys).toEqual(["P3"]);
     await markStateSynced(db, ["P3"], new Date("2026-01-02T00:00:00Z"));
-    expect((await selectChangedStateDecisions(db)).productKeys).toEqual([]);
+    expect((await selectChangedStateDecisions(db, "stock")).productKeys).toEqual([]);
   });
 
   it("is a no-op for an empty productKeys list", async () => {
@@ -88,7 +88,7 @@ describe("markStateSynced", () => {
     });
 
     await markStateSynced(db, [], new Date("2026-01-02T00:00:00Z"));
-    expect((await selectChangedStateDecisions(db)).productKeys).toEqual(["P4"]);
+    expect((await selectChangedStateDecisions(db, "stock")).productKeys).toEqual(["P4"]);
   });
 
   it("does NOT mark a row synced if it was edited AGAIN after the run started (race window) — the next run must still pick it up", async () => {
@@ -111,6 +111,6 @@ describe("markStateSynced", () => {
 
     const [row] = await db.select({ v: pairingDecisions.stateSyncedAt }).from(pairingDecisions).where(eq(pairingDecisions.productKey, "P5"));
     expect(row?.v).toBeNull();
-    expect((await selectChangedStateDecisions(db)).productKeys).toEqual(["P5"]);
+    expect((await selectChangedStateDecisions(db, "stock")).productKeys).toEqual(["P5"]);
   });
 });
