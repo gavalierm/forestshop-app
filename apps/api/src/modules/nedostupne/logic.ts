@@ -13,11 +13,12 @@ export type BuiltNedostupneEmail = RenderedEmail;
 
 /** E-mail bez návrhu náhrady — pôvodné znenie zámerne NEUVÁDZA konkrétny
  * názov produktu (majiteľov schválený generický text, stará appka #183),
- * preto tento druh e-mailu ponúka len meno zákazníka. */
-export function buildUnavailableEmail(template: MailTemplateText, customerName: string): BuiltNedostupneEmail {
+ * preto tento druh e-mailu ponúka len meno zákazníka a číslo objednávky. */
+export function buildUnavailableEmail(template: MailTemplateText, customerName: string, orderCode: string): BuiltNedostupneEmail {
   return renderTemplate(template, {
     ...globalContext(),
     meno_zakaznika: textValue((customerName || "").trim() || "zákazník"),
+    cislo_objednavky: textValue(orderCode),
   });
 }
 
@@ -34,12 +35,14 @@ export function buildUnavailableEmail(template: MailTemplateText, customerName: 
 export function buildAlternativeEmail(
   template: MailTemplateText,
   customerName: string,
+  orderCode: string,
   itemName: string,
   replacementProducts: readonly ResolvedReplacementProduct[],
 ): BuiltNedostupneEmail {
   return renderTemplate(template, {
     ...globalContext(),
     meno_zakaznika: textValue((customerName || "").trim() || "zákazník"),
+    cislo_objednavky: textValue(orderCode),
     nazov_tovaru: textValue((itemName || "").trim() || "objednaný tovar"),
     zoznam_nahrad: {
       kind: "list",
