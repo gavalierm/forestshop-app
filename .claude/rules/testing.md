@@ -24,6 +24,8 @@ paths:
   padlo až pod pomalším main behom. Pri „optimistický zápis + refetch bez
   guardu" over TÚTO triedu pred hľadaním chyby v teste; sesterský tvar
   (refetch po akcii) je #535.
+  Tretí výskyt: `useOrderLinesBoard.load()` (Na objednanie, Riešiť), main run
+  49853530499.
 
 - **Worktree-izolovaný worker nemá vlastné `node_modules` ani migrovanú DB —
   pred lokálnym integračným behom `pnpm install --frozen-lockfile` (rýchle,

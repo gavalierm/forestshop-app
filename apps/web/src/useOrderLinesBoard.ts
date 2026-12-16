@@ -12,6 +12,7 @@ import type { OrderLineStateValue } from "./orderLineStates.js";
 import { clearWriteFailure, lineWhere, orderWhere, upsertWriteFailure, type OrderWriteFailure } from "./ordersWriteFailures.js";
 import { useDirtyEditorLineIds } from "./useDirtyEditorLineIds.js";
 import { useFloorRowMutations } from "./useFloorRowMutations.js";
+import { useStaleResponseGuard } from "./useStaleResponseGuard.js";
 import { useSupplierDrafts } from "./useSupplierDrafts.js";
 import { useSupplierEmailEditing } from "./useSupplierEmailEditing.js";
 import { useSupplierLinkSave } from "./useSupplierLinkSave.js";
@@ -104,13 +105,20 @@ export function useOrderLinesBoard(options: OrderLinesBoardOptions): {
   // issue 151: rozpísaný koncept priradenia dodávateľa (zosúlaďuje sa sám).
   const supplierDrafts = useSupplierDrafts(suppliers);
 
+  // Zoznam sa načíta znova aj po uložení (nastavenie stavov, dodávateľ, odkaz).
+  // Pomalšia odpoveď staršieho načítania nesmie prepísať novší zoznam.
+  const guard = useStaleResponseGuard();
+
   const load = useCallback(() => {
+    const seq = guard.begin();
     fetchLines()
       .then((items) => {
+        if (!guard.isLatest(seq)) return;
         setSuppliers(items);
         setLoaded(true);
       })
       .catch((err: unknown) => {
+        if (!guard.isLatest(seq)) return;
         setLoaded(true);
         if (err instanceof OrdersUnauthorizedError) {
           onSessionExpired();
@@ -118,7 +126,7 @@ export function useOrderLinesBoard(options: OrderLinesBoardOptions): {
         }
         setError(loadErrorMessage);
       });
-  }, [fetchLines, onSessionExpired, loadErrorMessage]);
+  }, [guard, fetchLines, onSessionExpired, loadErrorMessage]);
 
   useEffect(load, [load]);
 
