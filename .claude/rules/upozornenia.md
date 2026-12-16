@@ -468,4 +468,13 @@ paths:
   rozhodnutie Párovania vráti. Pri veľkosti zruší `manual_off_at` aj
   `manual_off_synced_at` (`clearSizeMark`, to isté ako „Zrušiť značku“ v Párovaní).
   Nový typ `predaj_skoncil_kusy` (dedupKey `predaj-skoncil-kusy:<produkt>`) zakladá
-  stavový zápis a sám ho zatvorí po doprodaní.
+  stavový zápis a sám ho zatvorí po doprodaní. Dokončenie po doprodaní
+  (`completedAfterSellOut`) sa určí podľa karty `predaj-skoncil-kusy:` (otvorenej
+  aj vybavenej) založenej po poslednej zmene rozhodnutia, nie podľa otvorenej
+  karty. „Zrušiť značku“ produktu (`revertPairingDecisionRow`) zatvorí karty
+  `produkt-nema:<produkt>` aj `predaj-skoncil-kusy:<produkt>`.
+  Typ `sklad_dodavatelov` nesie po novom aj dve karty katalógového importu
+  (bez odkazu): „Sklad dodávateľov je prázdny…“ (`zapis-stavov:sklad-dodavatelov-prazdny`,
+  `restock/manual-off.ts`) a „V sklade predajne sú staré hodnoty 999999…“
+  (`zapis-stavov:predajna-999999`, `sale-ended-shop-stock.ts`, prvých 20 kódov
+  a počet); obe zatvorí najbližší import bez problému.

@@ -309,14 +309,18 @@ export function PairingReviewCard({
                 </span>
               )}
               {canEdit && (
-                <PairingReviewSplitPanel
-                  item={item}
-                  busy={busy}
-                  submit={submit}
-                  candidates={candidates}
-                  candidatesError={candidatesError}
-                  onSessionExpired={onSessionExpired}
-                />
+                <>
+                  <PairingReviewSplitPanel
+                    item={item}
+                    busy={busy}
+                    submit={submit}
+                    candidates={candidates}
+                    candidatesError={candidatesError}
+                    onSessionExpired={onSessionExpired}
+                  />
+                  {/* Ručné značky veľkostí aj pri rozdelenom produkte. */}
+                  {item.variantCount > 1 && <PairingReviewSizeMarks productKey={item.productKey} onSessionExpired={onSessionExpired} />}
+                </>
               )}
             </>
           ) : (

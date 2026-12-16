@@ -177,7 +177,20 @@ paths:
   tá istá cesta, podmienky aj dedupKey. Okamih určuje riadok v DB, nie čas
   ani migrácia (v čase migrácie má DB ešte staré odvodenie stavu); rollback
   importu vráti aj riadok. Tabuľka je v `TRUNCATE` zozname testov, takže
-  východisko beží pri prvom importe KAŽDÉHO testu. `allRestockCandidates` má `manual_off_at IS NULL`,
+  východisko beží pri prvom importe KAŽDÉHO testu. **Viac skladov (recenzia
+  16. 12. 2026):** samostatný riadok `warehouse` (jeden sklad `default`); vloží
+  sa LEN pri nastavenom sklade dodávateľov, ktorý export má a ktorý NIE JE
+  prázdny (`StockWatch.empty`: žiadny neukončený riadok exportu v ňom nemá
+  kladnú hodnotu) — inak karta `sklad_dodavatelov` „Sklad dodávateľov je
+  prázdny…“ (dedupKey `zapis-stavov:sklad-dodavatelov-prazdny`, zatvorí sa
+  sama). Kým riadok `warehouse` neexistuje, restock pri viacerých skladoch
+  vráti `stopped` s dôvodom a nič nezapíše (`isWarehouseBaselineDone`);
+  testy, ktoré púšťajú restock pri dvoch skladoch bez importu, riadok vkladajú
+  samy. **Súbeh so stavovým zápisom:** restock drží `STOCK_WRITE_LOCK_KEY`
+  (`withStockWriteLock`) od výberu po zápis do DB a tesne pred nahraním znova
+  vyradí kódy mimo `automationScope` (`automatedCodes`: značka veľkosti alebo
+  rozhodnutie Párovania z tlačidla medzi výberom a nahraním). Starý výslovný
+  text sa vyprázdni pri zapnutí AJ vypnutí (`clearLegacyAvailabilityTexts`). `allRestockCandidates` má `manual_off_at IS NULL`,
   takže beh aj overovací zoznam ukazujú tú istú množinu. Skrytá veľkosť
   (`variantVisibility` 0 = predaj skončil) sa nezapne nikdy — je
   `discontinued` a vylúči ju kotva na `state`. Známe obmedzenie: keď majiteľ

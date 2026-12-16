@@ -15,6 +15,26 @@ export const SUPPLIER_WAREHOUSE_SETTINGS_ID = "default";
 
 export const SUPPLIER_WAREHOUSE_DEDUP_KEY = "zapis-stavov:sklad-dodavatelov";
 
+/**
+ * Spoločný zámok zápisu zásoby do Shoptetu (`.claude/rules/scheduler.md`):
+ * automatika (`restock/run.ts`) aj stavový zápis (`run-state-writeback.ts`) ho
+ * držia počas celého behu od výberu riadkov po zápis do DB. Bez neho by
+ * restock mohol vybrať veľkosť, stavový zápis medzitým zapísať 0 pre ručnú
+ * značku a restock potom 1000 cez ňu — značka by sa v Shoptete stratila.
+ */
+export const STOCK_WRITE_LOCK_KEY = 787_878_011;
+
+export async function withStockWriteLock<T>(db: Database, run: () => Promise<T>): Promise<T> {
+  const lockClient = await db.$client.connect();
+  try {
+    await lockClient.query("select pg_advisory_lock($1)", [STOCK_WRITE_LOCK_KEY]);
+    return await run();
+  } finally {
+    await lockClient.query("select pg_advisory_unlock($1)", [STOCK_WRITE_LOCK_KEY]);
+    lockClient.release();
+  }
+}
+
 const SETTINGS_HINT = "Nastavte ho v appke: Párovanie → Sklad dodávateľov.";
 
 type SelectExecutor = Pick<Database, "select">;

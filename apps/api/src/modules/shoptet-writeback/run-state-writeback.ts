@@ -7,7 +7,7 @@ import { markStateSynced } from "./mark-state-synced.js";
 import { runShoptetImportIsolated, type ShoptetImportOutcome } from "./playwright-import.js";
 import { completeSaleEndedShopStockCards, markSizeMarksSynced, raiseSaleEndedShopStockCards } from "./sale-ended-shop-stock.js";
 import { selectChangedStateDecisions } from "./select-states.js";
-import { raiseSupplierWarehouseCard, recordWrittenStock, resolveStateStockColumn, resolveSupplierWarehouseCard } from "./supplier-warehouse.js";
+import { raiseSupplierWarehouseCard, recordWrittenStock, resolveStateStockColumn, resolveSupplierWarehouseCard, withStockWriteLock } from "./supplier-warehouse.js";
 
 export type StateWritebackRunResult =
   | { readonly status: "nothing_changed" }
@@ -82,9 +82,22 @@ export type StateWritebackRunResult =
  * ten istý text (zásoba 0 → Shoptet ukazuje `availabilityOutOfStock`, starý
  * výslovný text je rovnaký ako predvolený). Iný ručný text dostupnosti appka
  * nemení a ohlási ho (`customAvailabilityTextCodes` vo výsledku, log v
- * `select-states.ts`).
+ * `select-states.ts`). Vyprázdňujú sa aj riadky značiek veľkostí a čakajúceho
+ * „Predaj skončil" — tie neoznačujú rozhodnutie produktu.
+ *
+ * Celý beh (výber, importy, zápis do DB) drží spoločný zámok zápisu zásoby
+ * (`withStockWriteLock`) — automatika (`restock/run.ts`) medzitým nezapíše
+ * 1000 cez značku, ktorú tento beh práve posiela.
  */
 export async function runShoptetStateWriteback(
+  db: Database,
+  config: ShoptetImportConfig,
+  now: Date,
+): Promise<StateWritebackRunResult> {
+  return withStockWriteLock(db, () => runShoptetStateWritebackLocked(db, config, now));
+}
+
+async function runShoptetStateWritebackLocked(
   db: Database,
   config: ShoptetImportConfig,
   now: Date,
@@ -137,7 +150,7 @@ export async function runShoptetStateWriteback(
     lastPhase.set(r.productKey, Math.max(lastPhase.get(r.productKey) ?? 0, r.variantVisibility === "0" ? 1 : 0));
   }
   clearPhases.forEach((phase, i) => {
-    for (const r of phase.rows) lastPhase.set(r.productKey, 2 + i);
+    for (const r of phase.rows) if (r.sizeMark !== true && !pending.has(r.productKey)) lastPhase.set(r.productKey, 2 + i);
   });
   const finishedAfter = (phase: number, keys: readonly string[]): string[] => keys.filter((key) => lastPhase.get(key) === phase);
   // Poistky (neplatný alebo predvolený text dostupnosti, iný tvar
@@ -175,6 +188,9 @@ export async function runShoptetStateWriteback(
 
   let firstFailure: Failed | null = null;
   const failedProducts = new Set<string>();
+  // Kódy zo zlyhanej skupiny so zásobou (aj značky veľkostí a čakajúci Predaj
+  // skončil, ktoré `failedProducts` nenesie) — ich text sa nevyprázdňuje.
+  const failedCodes = new Set<string>();
   // Jeden import fázy: po úspechu označí produkty, ktorým to bola posledná
   // fáza; mäkké zlyhanie ich neoznačí a vylúči z ďalších fáz.
   const runGroup = async (
@@ -196,6 +212,7 @@ export async function runShoptetStateWriteback(
   // 0 v sklade dodávateľov) a označí poslané značky veľkostí.
   const runStockGroup = async (phase: number, group: readonly StateCsvRow[], csv: Buffer): Promise<{ readonly failure: Failed; readonly hard: boolean } | null> => {
     const result = await runGroup(phase, decisionKeys(group), group.length, csv, false);
+    if (result !== null) for (const r of group) failedCodes.add(r.code);
     if (result === null) {
       for (const stock of new Set(group.map((r) => r.stock))) {
         await recordWrittenStock(db, group.filter((r) => r.stock === stock).map((r) => r.code), stock, column, new Date());
@@ -221,9 +238,10 @@ export async function runShoptetStateWriteback(
   // Vyprázdňovacie fázy (applyEmptyValues 1, jedno pole na import), LEN
   // produktom s úspešnými predchádzajúcimi fázami.
   for (const [i, phase] of clearPhases.entries()) {
-    const keep = phase.rows.filter((r) => !failedProducts.has(r.productKey));
+    const keep = phase.rows.filter((r) => !failedProducts.has(r.productKey) && !failedCodes.has(r.code));
     if (keep.length === 0) continue;
-    const result = await runGroup(2 + i, [...new Set(keep.map((r) => r.productKey))], keep.length, clearCsv(phase.field, keep), true);
+    const keys = [...new Set(keep.filter((r) => r.sizeMark !== true && !pending.has(r.productKey)).map((r) => r.productKey))];
+    const result = await runGroup(2 + i, keys, keep.length, clearCsv(phase.field, keep), true);
     if (result?.hard === true) return result.failure;
     firstFailure ??= result?.failure ?? null;
   }

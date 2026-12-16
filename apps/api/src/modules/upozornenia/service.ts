@@ -188,32 +188,32 @@ async function clearManualOffMark(tx: MarkExecutor, code: string): Promise<void>
   await tx.update(variants).set({ manualOffAt: null, manualOffSyncedAt: null }).where(eq(variants.code, code));
 }
 
-export type ClearSizeMarkResult = "ok" | "not_found";
-
 /**
  * Tlačidlo „Zrušiť značku" veľkosti (`pairing-review/size-marks.ts`): tá istá
  * cesta ako „✓ Vybavené" — zruší značku a zároveň vybaví otvorenú kartu
- * `velkost-vypnuta:<kód>`, ak existuje. Variant sa zamyká pred kartou.
+ * `velkost-vypnuta:<kód>`, ak existuje. Beží v transakcii volajúceho, ktorý
+ * variant už zamkol (`FOR UPDATE`) — variant pred kartou. Vracia, či sa
+ * niečo zmenilo (značka alebo karta).
  */
-export async function clearSizeMark(db: Database, input: { readonly code: string; readonly resolvedByUserId: string; readonly now: Date }): Promise<ClearSizeMarkResult> {
-  return db.transaction(async (tx) => {
-    const [variant] = await tx.select({ code: variants.code }).from(variants).where(eq(variants.code, input.code)).for("update");
-    if (variant === undefined) return "not_found";
-    const [card] = await tx
-      .select({ id: upozornenie.id, seenAt: upozornenie.seenAt })
-      .from(upozornenie)
-      .where(and(eq(upozornenie.dedupKey, `${VELKOST_VYPNUTA_DEDUP_PREFIX}${input.code}`), isNull(upozornenie.resolvedAt)))
-      .limit(1)
-      .for("update");
-    if (card !== undefined) {
-      await tx
-        .update(upozornenie)
-        .set({ resolvedAt: input.now, resolvedByUserId: input.resolvedByUserId, seenAt: card.seenAt ?? input.now })
-        .where(eq(upozornenie.id, card.id));
-    }
-    await clearManualOffMark(tx, input.code);
-    return "ok";
-  });
+export async function clearSizeMark(tx: MarkExecutor, input: { readonly code: string; readonly resolvedByUserId: string; readonly now: Date }): Promise<boolean> {
+  const [card] = await tx
+    .select({ id: upozornenie.id, seenAt: upozornenie.seenAt })
+    .from(upozornenie)
+    .where(and(eq(upozornenie.dedupKey, `${VELKOST_VYPNUTA_DEDUP_PREFIX}${input.code}`), isNull(upozornenie.resolvedAt)))
+    .limit(1)
+    .for("update");
+  if (card !== undefined) {
+    await tx
+      .update(upozornenie)
+      .set({ resolvedAt: input.now, resolvedByUserId: input.resolvedByUserId, seenAt: card.seenAt ?? input.now })
+      .where(eq(upozornenie.id, card.id));
+  }
+  const cleared = await tx
+    .update(variants)
+    .set({ manualOffAt: null, manualOffSyncedAt: null })
+    .where(and(eq(variants.code, input.code), isNotNull(variants.manualOffAt)))
+    .returning({ code: variants.code });
+  return card !== undefined || cleared.length > 0;
 }
 
 // Vyriešenie si "vidí" kartu zároveň (`seenAt`, ak ešte nebola) — obsluha,

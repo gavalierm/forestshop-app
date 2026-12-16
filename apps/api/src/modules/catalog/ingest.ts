@@ -4,6 +4,7 @@ import type { Database } from "../../db/client.js";
 import { catalogSnapshots, ingestIssues, products, variants } from "../../db/schema.js";
 import { log } from "../../logger.js";
 import { applyManualOff, findStockChanges, manualOffWatch } from "../restock/manual-off.js";
+import { syncShopLegacyStockCard } from "../shoptet-writeback/sale-ended-shop-stock.js";
 import { getSupplierWarehouseName } from "../shoptet-writeback/supplier-warehouse.js";
 import { decodeShoptetExport, parseDelimited } from "./csv.js";
 import { logFeedConflictsAfterImport } from "./feed-cross-check.js";
@@ -406,7 +407,7 @@ export async function ingestCatalog(
       // `options.now` je okamih pred stiahnutím exportu — zápisy restocku
       // potvrdené odvtedy export ešte nevidí a za pokles sa nerátajú. Pri
       // viacerých skladoch sa sleduje iba sklad dodávateľov (16. 12. 2026).
-      const stockWatch = manualOffWatch(stockWarehousesFromColumns(columns), supplierWarehouse, previous?.stockWarehouses ?? null);
+      const stockWatch = manualOffWatch(stockWarehousesFromColumns(columns), supplierWarehouse, records);
       const stockChanges = await findStockChanges(tx, records, options.now, stockWatch);
 
       for (const batch of chunk(records, INGEST_BATCH_SIZE)) {
@@ -424,6 +425,8 @@ export async function ingestCatalog(
       // pri prvom importe po nasadení — v tej istej transakcii, PO označení
       // chýbajúcich variantov (východisko ich vynecháva).
       const manualOff = await applyManualOff(tx, stockChanges, options.now, stockWatch);
+      // Staré 999999 v sklade predajne po pridaní skladu: jedna karta, zatvorí sa sama.
+      const shopLegacyStock = await syncShopLegacyStockCard(tx, records, supplierWarehouse, options.now);
 
       for (const batch of chunk(issues, INGEST_BATCH_SIZE)) {
         await tx
@@ -442,6 +445,7 @@ export async function ingestCatalog(
           byteSize,
           confirmedRowCount: options.confirmedRowCount ?? null,
           manualOff,
+          shopLegacyStockCount: shopLegacyStock.length,
         },
         "katalóg naimportovaný",
       );

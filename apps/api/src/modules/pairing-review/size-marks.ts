@@ -71,39 +71,48 @@ export interface SetSizeMarkInput {
  * `code` MUSÍ patriť `productKey` a nesmie chýbať z exportu (rovnaká
  * disciplína ako `variant-links.ts`). Ukončenú veľkosť tlačidlo neoznačí.
  * Už označená veľkosť sa pri `off` nemení (značka z Shoptetu je tam zapísaná).
+ * Jedna transakcia: variant sa zamkne (`FOR UPDATE`, pred kartou ako v
+ * `clearSizeMark`) a audit sa zapíše LEN pri skutočnej zmene.
  */
 export async function setSizeMark(db: Database, input: SetSizeMarkInput): Promise<SetSizeMarkResult> {
-  const [variant] = await db
-    .select({
-      productKey: variants.productKey,
-      missingSince: variants.missingSince,
-      variantVisibility: variants.variantVisibility,
-      availabilityText: variants.availabilityText,
-      availabilityInStockText: variants.availabilityInStockText,
-      availabilityOutOfStockText: variants.availabilityOutOfStockText,
-    })
-    .from(variants)
-    .where(eq(variants.code, input.code))
-    .limit(1);
-  if (variant === undefined || variant.productKey !== input.productKey || variant.missingSince !== null) return "not_found";
+  return db.transaction(async (tx) => {
+    const [variant] = await tx
+      .select({
+        productKey: variants.productKey,
+        missingSince: variants.missingSince,
+        variantVisibility: variants.variantVisibility,
+        availabilityText: variants.availabilityText,
+        availabilityInStockText: variants.availabilityInStockText,
+        availabilityOutOfStockText: variants.availabilityOutOfStockText,
+      })
+      .from(variants)
+      .where(eq(variants.code, input.code))
+      .limit(1)
+      .for("update");
+    if (variant === undefined || variant.productKey !== input.productKey || variant.missingSince !== null) return "not_found";
 
-  if (input.mark === "clear") {
-    const result = await clearSizeMark(db, { code: input.code, resolvedByUserId: input.actorUserId, now: input.now });
-    if (result === "not_found") return "not_found";
-  } else {
-    if (isSaleEndedVariant(variant)) return "sale_ended";
-    await db
-      .update(variants)
-      .set({ manualOffAt: input.now, manualOffSyncedAt: null })
-      .where(and(eq(variants.code, input.code), isNull(variants.manualOffAt)));
-  }
-  await record(db, {
-    at: input.now,
-    actorUserId: input.actorUserId,
-    action: input.mark === "off" ? "variant.manual_off.set" : "variant.manual_off.cleared",
-    entity: "variant",
-    entityId: input.code,
-    data: { productKey: input.productKey, code: input.code },
+    let changed: boolean;
+    if (input.mark === "clear") {
+      changed = await clearSizeMark(tx, { code: input.code, resolvedByUserId: input.actorUserId, now: input.now });
+    } else {
+      if (isSaleEndedVariant(variant)) return "sale_ended";
+      const marked = await tx
+        .update(variants)
+        .set({ manualOffAt: input.now, manualOffSyncedAt: null })
+        .where(and(eq(variants.code, input.code), isNull(variants.manualOffAt)))
+        .returning({ code: variants.code });
+      changed = marked.length > 0;
+    }
+    if (changed) {
+      await record(tx, {
+        at: input.now,
+        actorUserId: input.actorUserId,
+        action: input.mark === "off" ? "variant.manual_off.set" : "variant.manual_off.cleared",
+        entity: "variant",
+        entityId: input.code,
+        data: { productKey: input.productKey, code: input.code },
+      });
+    }
+    return "ok";
   });
-  return "ok";
 }

@@ -3,6 +3,8 @@ import type { Database } from "../../db/client.js";
 import { pairingCandidateSets, pairingDecisions, products, variants } from "../../db/schema.js";
 import { record } from "../audit/service.js";
 import { upsertProductSupplierLink, type UpsertExecutor } from "../orders/supplier-link-assignment.js";
+import { SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX } from "../shoptet-writeback/sale-ended-shop-stock.js";
+import { autoResolveByDedupKey, PRODUKT_ZNACKA_DEDUP_PREFIX } from "../upozornenia/service.js";
 
 // issue 387 E6 — "Eshop → Párovanie": aplikácia ČLOVEKOVHO rozhodnutia.
 // Design komentár na tickete (issue 387 E6) — guard proti súbežnému prepisu
@@ -111,9 +113,12 @@ async function upsertPairingDecisionRow(tx: UpsertExecutor, input: UpsertDecisio
  * sa ani nepíše audit záznam (rovnaký princíp ako "audit `entity` = to, čo sa
  * REÁLNE mutuje", `.claude/rules/orders.md`). Volá ho aj „✓ Vybavené" na
  * karte produktu, ktorý dodávateľ znova má (`upozornenia/service.ts`).
+ * Zrušená značka produktu zatvorí aj jeho karty „dodávateľ ho znova má"
+ * (`produkt-nema:<produkt>`) a „Predaj skončil, kusy v predajni"
+ * (`predaj-skoncil-kusy:<produkt>`) — bez značky už nie sú pravdivé.
  */
 export async function revertPairingDecisionRow(
-  tx: UpsertExecutor & Pick<Database, "delete">,
+  tx: UpsertExecutor & Pick<Database, "delete" | "update">,
   input: { readonly productKey: string; readonly actorUserId: string; readonly now: Date; readonly onlyStatus?: PairingDecisionStatus },
 ): Promise<void> {
   const [previous] = await tx
@@ -125,6 +130,9 @@ export async function revertPairingDecisionRow(
   if (input.onlyStatus !== undefined && previous.status !== input.onlyStatus) return;
 
   await tx.delete(pairingDecisions).where(eq(pairingDecisions.productKey, input.productKey));
+  for (const prefix of [PRODUKT_ZNACKA_DEDUP_PREFIX, SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX]) {
+    await autoResolveByDedupKey(tx, `${prefix}${input.productKey}`, input.now);
+  }
   await record(tx, {
     at: input.now,
     actorUserId: input.actorUserId,

@@ -35,7 +35,9 @@
 //
 // Neoznačuje sa nič, čo automatika aj tak nemení (`automationScope`,
 // `restock/queries.ts`). Veľkosti vypnuté PRED nasadením (pokles zásoby už
-// nikto nezachytí) rieši jednorazové východisko `applyManualOffBaseline`.
+// nikto nezachytí) rieši jednorazové východisko `applyManualOffBaseline` —
+// pri viacerých skladoch až nad nastaveným a vyplneným skladom dodávateľov;
+// kým neprebehne, automatika pri viacerých skladoch nebeží (`restock/run.ts`).
 //
 // Beží VNÚTRI transakcie katalógového importu (`catalog/ingest.ts`), takže
 // značka aj karta vzniknú alebo zaniknú spolu s importom.
@@ -63,33 +65,48 @@ export type ManualOffExecutor = Pick<Database, "insert" | "select" | "update">;
  * Čo katalógový import sleduje (`catalog/ingest.ts`):
  *  - `total` — export s jedným stĺpcom `stock` (celková zásoba);
  *  - `warehouse` — export so skladmi a nastaveným skladom dodávateľov, ktorý
- *    export má; `baseline` = posledný prijatý export ho mal tiež (východisko
- *    smie označovať — pri prechode na sklady je sklad dodávateľov nový);
+ *    export má; `empty` = sklad dodávateľov je prázdny (žiadny riadok
+ *    exportu okrem ukončených v ňom nemá kladnú hodnotu — nový sklad s
+ *    nulami): východisko neprebehne a vznikne karta;
  *  - `none` — export so skladmi bez známeho skladu dodávateľov (nič sa
- *    neoznačí ani nezruší okrem prechodu do `discontinued`).
+ *    neoznačí ani nezruší okrem prechodu do `discontinued`, východisko čaká).
  */
 export type StockWatch =
   | { readonly kind: "total" }
-  | { readonly kind: "warehouse"; readonly name: string; readonly baseline: boolean }
+  | { readonly kind: "warehouse"; readonly name: string; readonly empty: boolean }
   | { readonly kind: "none" };
 
 /**
  * `StockWatch` importu so sklady `warehouses` (`null` = jediný `stock`), pri
- * nastavenom sklade dodávateľov `supplierWarehouse` a skladoch posledného
- * prijatého exportu `previousWarehouses`.
+ * nastavenom sklade dodávateľov `supplierWarehouse` a riadkoch exportu `records`.
  */
 export function manualOffWatch(
   warehouses: readonly string[] | null,
   supplierWarehouse: string | null,
-  previousWarehouses: readonly string[] | null,
+  records: readonly ImportedVariant[],
 ): StockWatch {
   if (warehouses === null) return { kind: "total" };
   if (supplierWarehouse === null || !warehouses.includes(supplierWarehouse)) return { kind: "none" };
-  return { kind: "warehouse", name: supplierWarehouse, baseline: previousWarehouses?.includes(supplierWarehouse) === true };
+  const empty = !records.some((r) => r.state !== "discontinued" && (r.stockByWarehouse?.[supplierWarehouse] ?? 0) > 0);
+  return { kind: "warehouse", name: supplierWarehouse, empty };
 }
 
 const BATCH_SIZE = 500;
+// Riadky `restock_manual_off_baseline`: východisko pri jednom sklade a pri
+// viacerých skladoch sú samostatné (druhý sklad sa pridáva až po nasadení).
 const BASELINE_ID = "default";
+const WAREHOUSE_BASELINE_ID = "warehouse";
+
+export const SUPPLIER_WAREHOUSE_EMPTY_DEDUP_KEY = "zapis-stavov:sklad-dodavatelov-prazdny";
+
+/** Východisko ručných vypnutí pri viacerých skladoch už prebehlo — až potom smie bežať automatika (`restock/run.ts`). */
+export async function isWarehouseBaselineDone(db: Pick<Database, "select">): Promise<boolean> {
+  const [row] = await db
+    .select({ id: restockManualOffBaseline.id })
+    .from(restockManualOffBaseline)
+    .where(eq(restockManualOffBaseline.id, WAREHOUSE_BASELINE_ID));
+  return row !== undefined;
+}
 
 export function manualOffDedupKey(code: string): string {
   return `${VELKOST_VYPNUTA_DEDUP_PREFIX}${code}`;
@@ -118,7 +135,7 @@ export interface StockChanges {
   readonly raised: readonly string[];
 }
 
-interface ImportedVariant {
+export interface ImportedVariant {
   readonly code: string;
   readonly state: string;
   readonly stockByWarehouse: Readonly<Record<string, number>> | null;
@@ -325,30 +342,57 @@ function markWrittenBeforeImport(importStartedAt: Date): SQL {
 }
 
 /**
- * Jednorazové východisko pri nasadení: veľkosti vypnuté PRED nasadením značky
- * nemajú pokles zásoby, ktorý by import zachytil, a restock by ich po zapnutí
- * zapol. PRVÝ prijatý katalógový import po nasadení (riadok
- * `restock_manual_off_baseline` ešte neexistuje) preto označí každý variant,
- * ktorý by restock v tej chvíli zapol vo vypnutej vetve — pri jednom sklade
- * `out_of_stock` a feed nehlási „in stock" (`soldOutRestockBranch`), pri
- * viacerých 0 v sklade dodávateľov (`switchOnBranch`) — a `restockEligible`.
- * Rovnaká cesta, podmienky aj dedupKey ako bežná značka. Pri viacerých
- * skladoch len vtedy, keď sklad dodávateľov mal už predchádzajúci prijatý
- * export (pri prechode na sklady je nový a prázdny — označil by všetko); bez
- * známeho skladu dodávateľov sa neoznačí nič. Spúšťa sa najviac raz, takže
+ * Jednorazové východisko: veľkosti vypnuté PRED nasadením značky (alebo pred
+ * pridaním skladu dodávateľov) nemajú pokles zásoby, ktorý by import
+ * zachytil, a restock by ich zapol. Prijatý katalógový import, ktorý riadok
+ * `restock_manual_off_baseline` svojho tvaru ešte nenašiel, preto označí
+ * každý variant, ktorý by restock v tej chvíli zapol vo vypnutej vetve — pri
+ * jednom sklade `out_of_stock` a feed nehlási „in stock"
+ * (`soldOutRestockBranch`, riadok `default`), pri viacerých 0 v sklade
+ * dodávateľov (`switchOnBranch`, riadok `warehouse`) — a `restockEligible`.
+ * Rovnaká cesta, podmienky aj dedupKey ako bežná značka.
+ *
+ * Pri viacerých skladoch sa riadok vloží (spotrebuje) LEN keď je sklad
+ * dodávateľov nastavený, export ho má a NIE JE prázdny (`StockWatch.empty`):
+ * nový sklad s nulami by označil všetko, nenastavený by východisko spotreboval
+ * naprázdno. Prázdny sklad = karta „Sklad dodávateľov je prázdny" (zatvorí sa
+ * sama, keď sklad prestane byť prázdny); automatika pri viacerých skladoch
+ * dovtedy nebeží (`isWarehouseBaselineDone`). Spúšťa sa najviac raz, takže
  * veľkosť, ktorej značku operátor zrušil, už znova neoznačí. Okamih určuje
  * riadok v DB (vložený v tej istej transakcii), nie čas: rollback importu
  * vráti aj riadok, takže východisko sa spraví presne raz, nad prijatým
  * importom.
  */
 async function applyManualOffBaseline(tx: ManualOffExecutor, now: Date, watch: StockWatch): Promise<readonly string[] | null> {
+  if (watch.kind === "none") return null;
+  await syncSupplierWarehouseEmptyCard(tx, watch, now);
+  if (watch.kind === "warehouse" && watch.empty) return null;
   const inserted = await tx
     .insert(restockManualOffBaseline)
-    .values({ id: BASELINE_ID, doneAt: now })
+    .values({ id: watch.kind === "total" ? BASELINE_ID : WAREHOUSE_BASELINE_ID, doneAt: now })
     .onConflictDoNothing()
     .returning({ id: restockManualOffBaseline.id });
   if (inserted.length === 0) return null;
-  if (watch.kind === "total") return markManualOff(tx, soldOutRestockBranch, now, "baseline", true);
-  if (watch.kind === "warehouse" && watch.baseline) return markManualOff(tx, switchOnBranch(`stock:${watch.name}`), now, "baseline", true);
-  return [];
+  return markManualOff(tx, watch.kind === "total" ? soldOutRestockBranch : switchOnBranch(`stock:${watch.name}`), now, "baseline", true);
+}
+
+/** Karta „Sklad dodávateľov je prázdny" (typ `sklad_dodavatelov`): pri prázdnom sklade ju založí/obnoví, inak zatvorí. */
+async function syncSupplierWarehouseEmptyCard(tx: ManualOffExecutor, watch: Exclude<StockWatch, { readonly kind: "none" }>, now: Date): Promise<void> {
+  if (watch.kind !== "warehouse" || !watch.empty) {
+    await autoResolveByDedupKey(tx, SUPPLIER_WAREHOUSE_EMPTY_DEDUP_KEY, now);
+    return;
+  }
+  await upsertUpozornenie(tx, {
+    type: "sklad_dodavatelov",
+    source: "appka",
+    title: "Sklad dodávateľov je prázdny, pred zapnutím automatiky ho treba vyplniť (1000 pri predávaných veľkostiach)",
+    details: [
+      `Posledný zoznam produktov zo Shoptetu má v sklade dodávateľov „${watch.name}“ pri všetkých predávaných veľkostiach 0.`,
+      "Automatika Vypredané → Skladom pri viacerých skladoch nebeží, kým appka neoznačí veľkosti vypnuté ručne, a to sa dá až nad vyplneným skladom.",
+      "V Shoptete vyplňte sklad dodávateľov: 1000 pri predávaných veľkostiach, 0 pri vypnutých. Karta sa zatvorí sama po najbližšom importe s vyplneným skladom.",
+    ].join("\n"),
+    link: null,
+    dedupKey: SUPPLIER_WAREHOUSE_EMPTY_DEDUP_KEY,
+    now,
+  });
 }

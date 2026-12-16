@@ -4,7 +4,7 @@
 // e-shope produkt, ktorý majiteľ vedome vypol. Preto sa každá podmienka
 // kontroluje pozitívne (musí platiť), nikdy sa nič nepredpokladá.
 
-import { and, asc, desc, eq, isNull, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { pairingDecisions, pairingVariantLinks, products, productSupplierLinkOverrides, restockEvents, shopProductUrl, supplierStock, variants } from "../../db/schema.js";
 import { PREORDER_MARKERS } from "../catalog/availability.js";
@@ -178,6 +178,22 @@ export const automationScope: SQL = and(
   noSaleEndedText,
   noTerminalDecision,
 ) as SQL;
+
+/**
+ * Kódy z `codes`, ktoré automatika STÁLE smie meniť (`automationScope`) —
+ * restock ich overí tesne pred nahraním (`restock/run.ts`), lebo tlačidlá
+ * (ručná značka veľkosti, rozhodnutie Párovania) zámok zápisu nedržia a
+ * mohli ich medzi výberom a nahraním označiť.
+ */
+export async function automatedCodes(db: Database, codes: readonly string[]): Promise<ReadonlySet<string>> {
+  if (codes.length === 0) return new Set();
+  const rows = await db
+    .select({ code: variants.code })
+    .from(variants)
+    .leftJoin(pairingDecisions, eq(pairingDecisions.productKey, variants.productKey))
+    .where(and(inArray(variants.code, [...codes]), automationScope));
+  return new Set(rows.map((row) => row.code));
+}
 
 /**
  * Podmienky, ktoré musí spĺňať KAŽDÝ variant, ktorý restock smie zapnúť (obe

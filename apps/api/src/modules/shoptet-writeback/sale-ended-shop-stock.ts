@@ -1,7 +1,7 @@
-import { and, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
-import { upozornenie, variants } from "../../db/schema.js";
-import { upsertUpozornenie } from "../upozornenia/service.js";
+import { pairingDecisions, upozornenie, variants } from "../../db/schema.js";
+import { autoResolveByDedupKey, upsertUpozornenie, type UpozornenieExecutor } from "../upozornenia/service.js";
 
 // „Predaj skončil" pri produkte, ktorý má kusy v sklade predajne
 // (rozhodnutie majiteľa 16. 12. 2026): appka predajňu nikdy nezapisuje, takže
@@ -16,7 +16,8 @@ export const SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX = "predaj-skoncil-kusy:";
 export interface SaleEndedShopStock {
   readonly productKey: string;
   readonly productName: string;
-  readonly sizes: readonly { readonly label: string; readonly pieces: number }[];
+  /** `pieces` `null` = kusy v predajni neznáme (stará hodnota 999999, `SHOP_LEGACY_STOCK_MIN`). */
+  readonly sizes: readonly { readonly label: string; readonly pieces: number | null }[];
 }
 
 /** Kusy veľkosti v iných skladoch než sklad dodávateľov (len kladné hodnoty — nároky nie sú kusy). */
@@ -26,10 +27,63 @@ export function shopPieces(stockByWarehouse: Readonly<Record<string, number>> | 
     .reduce((sum, [, value]) => sum + value, 0);
 }
 
+// Staré 999999 v sklade predajne po pridaní skladu dodávateľov (Shoptet pri
+// pridaní skladu nechá predvolenému skladu doterajšiu zásobu). Taká hodnota
+// nie sú kusy: Predaj skončil ju berie ako „kusy v predajni neznáme" a čaká,
+// a jedna karta v Upozorneniach vyzve prepísať ju skutočnými kusmi.
+export const SHOP_LEGACY_STOCK_MIN = 100_000;
+export const SHOP_LEGACY_STOCK_DEDUP_KEY = "zapis-stavov:predajna-999999";
+const SHOP_LEGACY_LISTED = 20;
+
+/** Niektorý sklad okrem skladu dodávateľov (`null` = nenastavený: všetky) má hodnotu ≥ `SHOP_LEGACY_STOCK_MIN`. */
+export function hasLegacyShopStock(stockByWarehouse: Readonly<Record<string, number>> | null, supplierWarehouse: string | null): boolean {
+  return Object.entries(stockByWarehouse ?? {}).some(([name, value]) => name !== supplierWarehouse && value >= SHOP_LEGACY_STOCK_MIN);
+}
+
+/** Kusy v predajni pre kartu Predaj skončil; `null` = neznáme (`hasLegacyShopStock`). */
+export function shopPiecesOrUnknown(stockByWarehouse: Readonly<Record<string, number>> | null, supplierWarehouse: string): number | null {
+  return hasLegacyShopStock(stockByWarehouse, supplierWarehouse) ? null : shopPieces(stockByWarehouse, supplierWarehouse);
+}
+
+/**
+ * Volá sa v transakcii PRIJATÉHO katalógového importu (`catalog/ingest.ts`):
+ * keď riadky exportu so skladmi majú v sklade predajne hodnotu ≥
+ * `SHOP_LEGACY_STOCK_MIN`, založí alebo obnoví JEDNU kartu so zoznamom kódov
+ * (prvých 20 a počet); keď také hodnoty nie sú (aj export s jedným skladom),
+ * otvorenú kartu zatvorí. Vracia kódy so starou hodnotou.
+ */
+export async function syncShopLegacyStockCard(
+  tx: UpozornenieExecutor,
+  records: readonly { readonly code: string; readonly stockByWarehouse: Readonly<Record<string, number>> | null }[],
+  supplierWarehouse: string | null,
+  now: Date,
+): Promise<readonly string[]> {
+  const codes = records.filter((r) => hasLegacyShopStock(r.stockByWarehouse, supplierWarehouse)).map((r) => r.code);
+  if (codes.length === 0) {
+    await autoResolveByDedupKey(tx, SHOP_LEGACY_STOCK_DEDUP_KEY, now);
+    return [];
+  }
+  const more = codes.length > SHOP_LEGACY_LISTED ? ` a ďalších ${String(codes.length - SHOP_LEGACY_LISTED)}` : "";
+  await upsertUpozornenie(tx, {
+    type: "sklad_dodavatelov",
+    source: "appka",
+    title: "V sklade predajne sú staré hodnoty 999999, prepíšte ich skutočnými kusmi",
+    details: [
+      `Veľkosti so zásobou ${String(SHOP_LEGACY_STOCK_MIN)} a viac v sklade predajne (${String(codes.length)}): ${codes.slice(0, SHOP_LEGACY_LISTED).join(", ")}${more}.`,
+      "Je to stará hodnota „predáva sa“ spred pridania skladu dodávateľov, nie skutočné kusy. Kým ostane, appka pri Predaj skončil berie kusy v predajni ako neznáme a predaj neukončí.",
+      "Prepíšte v Shoptete sklad predajne skutočnými kusmi. Karta sa zatvorí sama po najbližšom importe bez takých hodnôt.",
+    ].join("\n"),
+    link: null,
+    dedupKey: SHOP_LEGACY_STOCK_DEDUP_KEY,
+    now,
+  });
+  return codes;
+}
+
 /** Karta „Na predajni sú evidované kusy, over to" (znova-ohlásiteľná, obnoví sa pri každom behu). */
 export async function raiseSaleEndedShopStockCards(db: Database, pending: readonly SaleEndedShopStock[], now: Date): Promise<void> {
   for (const product of pending) {
-    const sizes = product.sizes.map((s) => `${s.label}: ${String(s.pieces)} ks`).join(", ");
+    const sizes = product.sizes.map((s) => `${s.label}: ${s.pieces === null ? "kusy v predajni neznáme" : `${String(s.pieces)} ks`}`).join(", ");
     await upsertUpozornenie(db, {
       type: "predaj_skoncil_kusy",
       source: "appka",
@@ -47,26 +101,40 @@ export async function raiseSaleEndedShopStockCards(db: Database, pending: readon
 }
 
 /**
- * Po označení \`productKeys\` ako zapísaných: otvorené karty „kusy na predajni"
- * týchto produktov zatvorí s poznámkou „dokončené po doprodaní" a vráti kľúče
- * produktov, ktorým Predaj skončil dokončil až teraz (do logu a výsledku behu).
+ * Po označení \`productKeys\` ako zapísaných: produkty, ktorým Predaj skončil
+ * čakal na doprodanie, a teda sa dokončil až teraz (do logu a výsledku behu).
+ * Čakanie dokladá karta „kusy v predajni" (otvorená aj už vybavená) založená po
+ * poslednej zmene rozhodnutia — nezávisí od toho, či ju niekto medzitým
+ * vybavil. Otvorenú kartu zatvorí s poznámkou „dokončené po doprodaní".
  */
 export async function completeSaleEndedShopStockCards(db: Database, productKeys: readonly string[], now: Date): Promise<readonly string[]> {
   if (productKeys.length === 0) return [];
-  const closed = await db
+  const waited = await db
+    .selectDistinct({ productKey: pairingDecisions.productKey })
+    .from(pairingDecisions)
+    .innerJoin(
+      upozornenie,
+      and(
+        eq(upozornenie.dedupKey, sql`${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX} || ${pairingDecisions.productKey}`),
+        gte(upozornenie.createdAt, pairingDecisions.updatedAt),
+      ),
+    )
+    .where(and(inArray(pairingDecisions.productKey, [...productKeys]), eq(pairingDecisions.status, "discontinued")));
+  const completed = waited.map((row) => row.productKey).sort();
+  if (completed.length === 0) return [];
+  await db
     .update(upozornenie)
     .set({ resolvedAt: now, details: sql`${upozornenie.details} || ${"\nDokončené po doprodaní: predajňa už kusy nemá, Predaj skončil sa zapísal."}` })
     .where(
       and(
         inArray(
           upozornenie.dedupKey,
-          productKeys.map((key) => `${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}${key}`),
+          completed.map((key) => `${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}${key}`),
         ),
         isNull(upozornenie.resolvedAt),
       ),
-    )
-    .returning({ dedupKey: upozornenie.dedupKey });
-  return closed.flatMap((row) => (row.dedupKey === null ? [] : [row.dedupKey.slice(SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX.length)]));
+    );
+  return completed;
 }
 
 /**

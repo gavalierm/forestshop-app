@@ -552,4 +552,10 @@ paths:
   novšie než `manual_off_synced_at`, riadok `sizeMark`, neoznačuje rozhodnutie)
   a „Predaj skončil“ pri kusoch v predajni zapíše iba 0 u dodávateľov, rozhodnutie
   nechá čakať a založí kartu `predaj_skoncil_kusy`; po doprodaní ho dokončí a
-  kartu zatvorí (`sale-ended-shop-stock.ts`, `completedAfterSellOut`).
+  kartu zatvorí (`sale-ended-shop-stock.ts`, `completedAfterSellOut`). Hodnota
+  ≥ 100000 v predajni (staré 999999) = kusy neznáme, Predaj skončil čaká.
+  Vyprázdnenie starého textu (`legacyTextCleanup` v `select-states.ts`) platí
+  pre KAŽDÝ zapisovaný riadok vrátane značiek veľkostí a čakajúceho Predaj
+  skončil; tie riadky rozhodnutie neoznačujú ani vo vyprázdňovacích fázach.
+  Celý beh drží spoločný zámok zápisu zásoby s restockom (`withStockWriteLock`,
+  `STOCK_WRITE_LOCK_KEY`).
