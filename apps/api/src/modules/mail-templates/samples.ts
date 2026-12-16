@@ -26,14 +26,14 @@ async function latestOrder(db: Database): Promise<{ customerName: string; code: 
   return row ?? null;
 }
 
-async function latestOrderWithPackage(db: Database): Promise<{ customerName: string; packageNumber: string } | null> {
+async function latestOrderWithPackage(db: Database): Promise<{ customerName: string; code: string; packageNumber: string } | null> {
   const [row] = await db
-    .select({ customerName: orders.customerName, packageNumber: orders.packageNumber })
+    .select({ customerName: orders.customerName, code: orders.externalOrderId, packageNumber: orders.packageNumber })
     .from(orders)
     .where(isNotNull(orders.packageNumber))
     .orderBy(desc(orders.placedAt))
     .limit(1);
-  return row?.packageNumber == null ? null : { customerName: row.customerName, packageNumber: row.packageNumber };
+  return row?.packageNumber == null ? null : { customerName: row.customerName, code: row.code, packageNumber: row.packageNumber };
 }
 
 async function productSample(db: Database): Promise<{ name: string; code: string } | null> {
@@ -72,7 +72,10 @@ export async function previewContext(db: Database, key: MailTemplateKey): Promis
       }
     } else if (key === "nedostupne" || key === "nedostupne_alternativa") {
       const order = await latestOrder(db);
-      if (order !== null) ctx["meno_zakaznika"] = textValue(order.customerName);
+      if (order !== null) {
+        ctx["meno_zakaznika"] = textValue(order.customerName);
+        ctx["cislo_objednavky"] = textValue(order.code);
+      }
       if (key === "nedostupne_alternativa") {
         const product = await productSample(db);
         if (product !== null) {
@@ -96,6 +99,7 @@ export async function previewContext(db: Database, key: MailTemplateKey): Promis
       const shipment = await latestOrderWithPackage(db);
       if (shipment !== null) {
         ctx["meno_zakaznika"] = textValue(shipment.customerName);
+        ctx["cislo_objednavky"] = textValue(shipment.code);
         ctx["cislo_zasielky"] = textValue(shipment.packageNumber);
         ctx["odkaz_sledovanie"] = { kind: "link", url: trackingLink(shipment.packageNumber), label: trackingLink(shipment.packageNumber) };
       }

@@ -4,6 +4,7 @@ import type { Database } from "../src/db/client.js";
 import { products, restockEvents, shopProductUrl, supplierStock, variants } from "../src/db/schema.js";
 import type { ShoptetImportConfig } from "../src/modules/shoptet-writeback/config.js";
 import { runRestock, setRestockEnabled } from "../src/modules/restock/run.js";
+import { saveSupplierWarehouseName } from "../src/modules/shoptet-writeback/supplier-warehouse.js";
 import { listRestockEvents, listRestockWaiting, selectRestockCandidates } from "../src/modules/restock/queries.js";
 import { insertTestSnapshot } from "./helpers/catalog.js";
 import { withCleanDb } from "./helpers/db.js";
@@ -28,7 +29,9 @@ describe("prepínanie Vypredané → Skladom", () => {
 
   beforeEach(async () => {
     ({ db, close } = await withCleanDb());
-    snapshotId = await insertTestSnapshot(db);
+    // Restock berie skladový stĺpec z posledného prijatého exportu (`resolveStateStockColumn`),
+    // ten nesmie byť starší než 3 hodiny — jeden sklad = `stock`.
+    snapshotId = await insertTestSnapshot(db, { fetchedAt: NOW });
     await setRestockEnabled(db, true, NOW);
   });
   afterEach(async () => {
@@ -308,6 +311,40 @@ describe("prepínanie Vypredané → Skladom", () => {
     // pokles, ak niekto veľkosť hneď ručne vypne.
     const [row] = await db.select({ stock: variants.stock, state: variants.state }).from(variants).where(eq(variants.code, "A9"));
     expect(row).toEqual({ stock: 999999, state: "out_of_stock" });
+  });
+
+  // Dva sklady: starý `stock` by Shoptet zapísal do PREDVOLENÉHO skladu =
+  // predajne. Restock berie stĺpec rovnako ako stavový zápis
+  // (`resolveStateStockColumn`): nastavený sklad → `stock:<sklad dodávateľov>`,
+  // nenastavený → nenahrá nič a vráti dôvod.
+  describe("e-shop s dvoma skladmi", () => {
+    const LATER = new Date(NOW.getTime() + 60_000);
+    const uploads: string[] = [];
+    const importFn = vi.fn((input: { readonly csv: Buffer }) => {
+      uploads.push(input.csv.toString("utf8").replace(/^\uFEFF/, ""));
+      return Promise.resolve({ ok: true as const, processed: 1, updated: 1, failed: 0, errorDetail: null, rawResultText: "OK" });
+    });
+    beforeEach(async () => {
+      uploads.length = 0;
+      await seedSupplierStock();
+      await seedVariant("W1", { availabilityInStockText: "", availabilityOutOfStockText: "" });
+      // Posledný prijatý export už má dva sklady.
+      await insertTestSnapshot(db, { fetchedAt: LATER, columns: ["code", "stock:Predajňa", "stock:Dodávatelia"], stockWarehouses: ["Predajňa", "Dodávatelia"] });
+    });
+
+    it("zapíše zásobu do stock:<sklad dodávateľov>, nikdy do stock", async () => {
+      expect(await saveSupplierWarehouseName(db, "Dodávatelia", LATER)).toEqual({ ok: true, name: "Dodávatelia" });
+      const result = await runRestock({ db, now: LATER, config: CONFIG, importToShoptet: importFn });
+      expect(result).toMatchObject({ status: "ok", switched: 1, codes: ["W1"] });
+      expect(uploads).toEqual(["code;pairCode;stock:Dodávatelia\r\nW1;;999999\r\n"]);
+    });
+
+    it("bez nastaveného skladu dodávateľov nenahrá nič a vráti dôvod", async () => {
+      const result = await runRestock({ db, now: LATER, config: CONFIG, importToShoptet: importFn });
+      expect(result.status === "stopped" ? result.reason : result.status).toMatch(/viac skladov/);
+      expect(uploads).toEqual([]);
+      expect(await db.select().from(restockEvents)).toEqual([]);
+    });
   });
 
   // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: veľkosť, ktorú vypol niekto iný než dodávateľ, sa

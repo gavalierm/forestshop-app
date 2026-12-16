@@ -21,6 +21,7 @@ export interface WritebackRow {
 }
 
 const HEADER = ["code", "pairCode", "internalNote"] as const;
+assertNoStockColumn("buildWritebackCsv", HEADER);
 
 /** Shoptet CSV field-quoting: quote only when the value needs it (contains
  * the delimiter, a double quote, or a line break), doubling any inner quote —
@@ -34,6 +35,20 @@ function quoteField(value: string): string {
 
 function rowToLine(values: readonly string[]): string {
   return values.map(quoteField).join(";");
+}
+
+// Pri dvoch skladoch Shoptet zapíše `stock` do PREDVOLENÉHO skladu = predajne.
+// Zásobu smie zapisovať LEN stavový import a restock (`buildStatesCsv`,
+// `buildRestockCsv`, stĺpec vyberá `supplier-warehouse.ts`); každá iná statická
+// hlavička sa pri načítaní modulu overí, že žiadny skladový stĺpec nenesie.
+function isStockColumn(column: string): boolean {
+  return column === "stock" || column.startsWith("stock:") || column.startsWith("stockLocation");
+}
+
+function assertNoStockColumn(name: string, header: readonly string[]): void {
+  if (header.some(isStockColumn)) {
+    throw new Error(`${name}: hlavička nesmie obsahovať skladový stĺpec (${header.join(";")})`);
+  }
 }
 
 // issue 153: CSV-injection ochrana PRI ZÁPISE — `csvSafe` sa aplikuje na
@@ -104,6 +119,18 @@ function availabilityCells(row: { readonly stock: number; readonly availabilityO
   return [stockCell(row.stock), ...(row.availabilityOutOfStock === undefined ? [] : [row.availabilityOutOfStock])];
 }
 
+// `stock` pri e-shope s jedným skladom, `stock:<sklad dodávateľov>` pri
+// viacerých (nikdy vtedy `stock`, ten by vynuloval predajňu). Vyberá ho
+// `resolveStateStockColumn` (`supplier-warehouse.ts`) z posledného prijatého
+// exportu — pre stavový zápis aj pre restock.
+export type StateStockColumn = "stock" | `stock:${string}`;
+
+function assertStockColumn(name: string, stockColumn: StateStockColumn): void {
+  if (stockColumn !== "stock" && (!stockColumn.startsWith("stock:") || stockColumn.length <= "stock:".length)) {
+    throw new Error(`${name}: neplatný skladový stĺpec "${stockColumn}"`);
+  }
+}
+
 // issue 213: prepnutie vypredaného produktu späť na „Skladom". Vlastný tvar
 // riadku (iné stĺpce než odkaz na dodávateľa vyššie), ale ZÁMERNE v tomto
 // súbore a cez to isté `dataRowToLine` — ochrana proti CSV-injection
@@ -117,25 +144,27 @@ function availabilityCells(row: { readonly stock: number; readonly availabilityO
 // `buildClearAvailabilityCsv`, `restock/run.ts`). `productVisibility` sa
 // NEZAPISUJE — automatizácia vyberá len `visible` produkty, stĺpec by len
 // prepisoval existujúci stav. Pravidlo issue 219 („zásoba sa nezapisuje") je
-// historické: bez zásoby > 0 sa dnes produkt kúpiť nedá.
+// historické: bez zásoby > 0 sa dnes produkt kúpiť nedá. Skladový stĺpec
+// (`stock` / `stock:<sklad dodávateľov>`) vyberá `resolveStateStockColumn`
+// rovnako ako pri stavovom zápise.
 export interface RestockCsvRow {
   readonly code: string;
   readonly pairCode: string;
   readonly stock: number;
 }
 
-const RESTOCK_HEADER = ["code", "pairCode", "stock"] as const;
-
-export function buildRestockCsv(rows: readonly RestockCsvRow[]): Buffer {
+export function buildRestockCsv(rows: readonly RestockCsvRow[], stockColumn: StateStockColumn): Buffer {
+  assertStockColumn("buildRestockCsv", stockColumn);
   if (rows.length === 0) {
     throw new Error("buildRestockCsv: žiadne riadky na zápis — CSV sa nesmie nahrať prázdne");
   }
-  const lines = [rowToLine(RESTOCK_HEADER), ...rows.map((r) => dataRowToLine([r.code, r.pairCode, stockCell(r.stock)]))];
+  const header = ["code", "pairCode", stockColumn];
+  const lines = [rowToLine(header), ...rows.map((r) => dataRowToLine([r.code, r.pairCode, stockCell(r.stock)]))];
   const bom = "\uFEFF";
   return Buffer.from(bom + lines.join("\r\n") + "\r\n", "utf8");
 }
 
-// issue 387 E7: stavový zápis (rozhodnutia "📦 Nie je skladom"/"🚫 Už sa
+// issue 387 E7: stavový zápis (rozhodnutia "📦 Dodávateľ nemá skladom"/"🚫 Už sa
 // nebude predávať" z obrazovky Párovanie) — SAMOSTATNÝ CSV import, nikdy
 // kombinovaný s linkovým vyššie. Stĺpce sú DISJUNKTNÉ od `WritebackRow` (žiadny
 // `internalNote`), ale ZÁMERNE v tomto súbore a cez to isté `dataRowToLine`.
@@ -145,19 +174,21 @@ export function buildRestockCsv(rows: readonly RestockCsvRow[]): Buffer {
 // s applyEmptyValues 1 hodnotu vymaže (`seoTitle`, overené 28. 11. 2026) —
 // „nemeniť" tak nesmie závisieť od voľby vo formulári. Vyprázdniť pole vie
 // iba import s applyEmptyValues 1 (`buildClearAvailabilityCsv`). Preto:
-//  - „Nie je skladom" → IBA `stock` = 0 (vypredané,
+//  - „Dodávateľ nemá skladom" → IBA zásoba = 0 (vypredané,
 //    `availabilityWrite("sold_out")`; rozhodnutie majiteľa 7. 12. 2026: text
 //    prepne Shoptet sám podľa zásoby, starý výslovný „Skladom" / „Momentálne
 //    vypredané" vyprázdni `buildClearAvailabilityCsv`), BEZ
 //    `productVisibility` (predtým `visible` zobrazilo aj produkt, ktorý
 //    majiteľ skryl);
 //  - „Už sa nebude predávať" (rozhodnutie majiteľa 5. 12. 2026) →
-//    `stock;availabilityOutOfStock` = `0;Predaj skončil` BEZ
+//    zásoba a `availabilityOutOfStock` = `0;Predaj skončil` BEZ
 //    `availabilityInStock` (prázdna bunka by sa pri bežnom importe ignorovala;
 //    pole vyprázdni samostatný `buildClearAvailabilityCsv`), navyše
 //    `variantVisibility` (0, jediná viditeľná veľkosť 1) a
 //    `productVisibility=detailOnly` LEN pri produkte, ktorý je dnes
 //    `visible`/`detailOnly` (skrytý/blokovaný ostáva, stĺpec sa preň neposiela).
+// Zásoba ide do stĺpca `stockColumn` (`stock` alebo `stock:<sklad dodávateľov>`,
+// `resolveStateStockColumn`); `stateCsvColumns` ho pri zoskupovaní volá `stock`.
 // Riadky s rôznou sadou stĺpcov nemôžu byť v jednom súbore (jedna hlavička) —
 // `groupStateRowsByColumns` ich rozdelí na samostatné importy
 // (`run-state-writeback.ts`).
@@ -177,7 +208,8 @@ export interface StateCsvRow {
 }
 
 const STATE_BASE_HEADER = ["code", "pairCode"] as const;
-/** Stĺpce, ktoré riadok zapisuje — rovnaké poradie ako v hlavičke CSV. */
+/** Stĺpce, ktoré riadok zapisuje — rovnaké poradie ako v hlavičke CSV
+ * (`stock` tu zastupuje skladový stĺpec, ktorý dosadí `buildStatesCsv`). */
 export function stateCsvColumns(row: StateCsvRow): readonly string[] {
   return [
     ...STATE_BASE_HEADER,
@@ -224,17 +256,19 @@ export function dedupeStateRowsByCode(rows: readonly StateCsvRow[]): readonly St
 }
 
 /** Jeden import: všetky riadky musia mať tú istú sadu stĺpcov (`groupStateRowsByColumns`). */
-export function buildStatesCsv(rows: readonly StateCsvRow[]): Buffer {
+export function buildStatesCsv(rows: readonly StateCsvRow[], stockColumn: StateStockColumn): Buffer {
+  assertStockColumn("buildStatesCsv", stockColumn);
   const deduped = dedupeStateRowsByCode(rows);
   const first = deduped[0];
   if (first === undefined) {
     throw new Error("buildStatesCsv: žiadne riadky na zápis — CSV sa nesmie nahrať prázdne");
   }
-  const header = stateCsvColumns(first);
+  const columns = stateCsvColumns(first);
+  const header = columns.map((column) => (column === "stock" ? stockColumn : column));
   const lines = [
     rowToLine(header),
     ...deduped.map((r) => {
-      if (stateCsvColumns(r).join(";") !== header.join(";")) {
+      if (stateCsvColumns(r).join(";") !== columns.join(";")) {
         throw new Error("buildStatesCsv: riadky s rôznymi stĺpcami — rozdeľ ich cez groupStateRowsByColumns");
       }
       return dataRowToLine([

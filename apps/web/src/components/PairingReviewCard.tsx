@@ -63,7 +63,7 @@ const VERDICT_LABELS: Readonly<Record<NonNullable<PairingReviewItem["verdict"]>,
 const DECISION_BADGE_LABELS: Readonly<Record<NonNullable<PairingReviewItem["decision"]>["status"], string>> = {
   good: "✓ Dobré",
   manual: "✓ Vybraný link",
-  unavailable: "📦 Nie je skladom",
+  unavailable: "📦 Dodávateľ nemá skladom",
   discontinued: "🚫 Už sa nebude predávať",
   split: "✂ Rozdelené na veľkosti",
 };

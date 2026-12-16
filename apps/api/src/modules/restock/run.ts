@@ -12,6 +12,7 @@ import { PREORDER_MARKERS } from "../catalog/availability.js";
 import type { ShoptetImportConfig } from "../shoptet-writeback/config.js";
 import { buildClearAvailabilityCsv, buildRestockCsv } from "../shoptet-writeback/csv.js";
 import { runShoptetImportIsolated } from "../shoptet-writeback/playwright-import.js";
+import { resolveStateStockColumn } from "../shoptet-writeback/supplier-warehouse.js";
 import {
   AVAILABILITY_FIELDS,
   availabilityTextCleanup,
@@ -41,6 +42,9 @@ export type RestockRunResult =
        * kandidátom a ďalší beh vyprázdnenie zopakuje. */
       readonly warnings: readonly string[];
     }
+  // E-shop má viac skladov a sklad dodávateľov nie je istý (`resolveStateStockColumn`)
+  // — nič sa nenahralo; `runObservedRestock` beh zapíše do `job_run` ako zlyhanie.
+  | { readonly status: "stopped"; readonly reason: string }
   | {
       readonly status: "failed";
       readonly attempted: number;
@@ -79,6 +83,13 @@ export async function runRestockLocked(options: RunRestockOptions): Promise<Rest
   const { picked, overLimit } = await selectRestockCandidates(db, now, limit);
   if (picked.length === 0) return { status: "nothing_to_do", overLimit: 0 };
 
+  // Dva sklady: zásoba ide do toho istého stĺpca ako pri stavovom zápise —
+  // `stock` pri jednom sklade, `stock:<sklad dodávateľov>` pri viacerých (starý
+  // `stock` by Shoptet zapísal do predvoleného skladu = predajne). Keď sklad
+  // nie je istý, nenahrá sa nič a beh vráti dôvod.
+  const stockColumn = await resolveStateStockColumn(db, now);
+  if (!stockColumn.ok) return { status: "stopped", reason: stockColumn.reason };
+
   // Kanonický riadok „predáva sa" (`shop-availability/states.ts`): IBA zásoba
   // 999999. Obchod je od 3. 12. 2026 riadený zásobou — bez zásoby > 0 sa
   // produkt kúpiť nedá, takže pravidlo issue 219 („zásoba sa nezapisuje") je
@@ -90,6 +101,7 @@ export async function runRestockLocked(options: RunRestockOptions): Promise<Rest
   const selling = availabilityWrite("selling");
   const csv = buildRestockCsv(
     picked.map((candidate) => ({ code: candidate.variantCode, pairCode: candidate.pairCode ?? "", stock: selling.stock })),
+    stockColumn.column,
   );
 
   const outcome = await importToShoptet({ config, csv, expectedRows: picked.length, applyEmptyValues: false });

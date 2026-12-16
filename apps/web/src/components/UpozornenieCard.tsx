@@ -46,6 +46,8 @@ const TYPE_LABELS: Readonly<Record<UpozornenieRow["type"], string>> = {
   shoptet_blokovanie: "Shoptet blokuje server",
   // issue 611: odmietnutý zoznam produktov alebo vynechané položky objednávok.
   import_shoptet: "Import zo Shoptetu",
+  // E-shop má viac skladov, appka nevie, ktorý je sklad dodávateľov — zápis stavov stojí.
+  sklad_dodavatelov: "Sklad dodávateľov",
   // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: veľkosť vypnutá, hoci ju dodávateľ má — posúdiť.
   velkost_vypnuta: "Vypnutá veľkosť",
 };
@@ -72,6 +74,8 @@ const LINK_LABELS: Readonly<Partial<Record<UpozornenieRow["type"], string>>> = {
   objednavka_visi: "Otvoriť objednávku v Shoptete",
   // issue 598: odkaz vedie na obrazovku Vypredané → Skladom (`/?tab=restock`).
   shoptet_blokovanie: "Otvoriť Vypredané → Skladom",
+  // Odkaz vedie na nastavenie skladu dodávateľov (Párovanie, `/?tab=pairing-review`).
+  sklad_dodavatelov: "Nastaviť sklad dodávateľov",
   // Odkaz vedie na stránku produktu u dodávateľa (`restock/manual-off.ts`).
   velkost_vypnuta: "Otvoriť stránku dodávateľa",
 };

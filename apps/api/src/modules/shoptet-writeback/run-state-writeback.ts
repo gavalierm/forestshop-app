@@ -5,9 +5,13 @@ import type { ShoptetImportConfig } from "./config.js";
 import { markStateSynced } from "./mark-state-synced.js";
 import { runShoptetImportIsolated, type ShoptetImportOutcome } from "./playwright-import.js";
 import { selectChangedStateDecisions } from "./select-states.js";
+import { raiseSupplierWarehouseCard, resolveStateStockColumn, resolveSupplierWarehouseCard } from "./supplier-warehouse.js";
 
 export type StateWritebackRunResult =
   | { readonly status: "nothing_changed" }
+  // E-shop má viac skladov a sklad dodávateľov nie je známy — nič sa nenahralo,
+  // karta je v Upozorneniach, `shoptetWritebackJob` zapíše `job_run` ako zlyhanie.
+  | { readonly status: "stopped"; readonly reason: string }
   | {
       readonly status: "ok";
       readonly productCount: number;
@@ -80,11 +84,24 @@ export async function runShoptetStateWriteback(
   config: ShoptetImportConfig,
   now: Date,
 ): Promise<StateWritebackRunResult> {
+  // Skladový stĺpec sa rozhoduje PRED výberom riadkov: pri viacerých skladoch
+  // bez známeho skladu dodávateľov sa nenahrá nič (`stock` by vynuloval
+  // predajňu) a karta to oznámi hneď, nie až pri prvom rozhodnutí. Ako
+  // zlyhanie (`stopped`) sa beh hlási len vtedy, keď naozaj čaká zápis —
+  // bez čakajúcich rozhodnutí by Plánovač inak hlásil chybu každú hodinu.
+  const stockColumn = await resolveStateStockColumn(db, now);
+  if (stockColumn.ok) {
+    await resolveSupplierWarehouseCard(db, now);
+  } else {
+    await raiseSupplierWarehouseCard(db, stockColumn.reason, now);
+  }
+
   const { productKeys, noopProductKeys, rows, clearRows, customTextCodes } = await selectChangedStateDecisions(db);
   // Produkt bez riadku na zápis (všetky živé veľkosti už ukončené) — niet čo
   // poslať, označí sa hneď, inak by sa vyberal donekonečna.
   await markStateSynced(db, noopProductKeys, now);
   if (rows.length === 0) return { status: "nothing_changed" };
+  if (!stockColumn.ok) return { status: "stopped", reason: stockColumn.reason };
 
   // `dedupeStateRowsByCode` sa volá TU (nie len vnútri `buildStatesCsv`),
   // aby `expectedRows` (Log-overenie výsledku importu, `log-attribution.ts`)
@@ -104,8 +121,8 @@ export async function runShoptetStateWriteback(
   const finishedAfter = (phase: number, keys: readonly string[]): string[] => keys.filter((key) => lastPhase.get(key) === phase);
   // Poistky (neplatný alebo predvolený text dostupnosti, iný tvar
   // vyprázdňovacieho CSV) vyhodia ešte PRED prvým nahratím.
-  const firstPhase = groupStateRowsByColumns(deduped.filter((r) => r.variantVisibility !== "0")).map((group) => ({ group, csv: buildStatesCsv(group) }));
-  for (const group of groupStateRowsByColumns(hidden)) buildStatesCsv(group);
+  const firstPhase = groupStateRowsByColumns(deduped.filter((r) => r.variantVisibility !== "0")).map((group) => ({ group, csv: buildStatesCsv(group, stockColumn.column) }));
+  for (const group of groupStateRowsByColumns(hidden)) buildStatesCsv(group, stockColumn.column);
   for (const phase of clearPhases) clearCsv(phase.field, phase.rows);
 
   type Failed = Extract<StateWritebackRunResult, { status: "failed" }>;
@@ -158,7 +175,7 @@ export async function runShoptetStateWriteback(
 
   // Druhá fáza — skrytie ostatných veľkostí, LEN produktom s úspešnou prvou fázou.
   for (const group of groupStateRowsByColumns(hidden.filter((r) => !failedProducts.has(r.productKey)))) {
-    const result = await runGroup(1, [...new Set(group.map((r) => r.productKey))], group.length, buildStatesCsv(group), false);
+    const result = await runGroup(1, [...new Set(group.map((r) => r.productKey))], group.length, buildStatesCsv(group, stockColumn.column), false);
     if (result?.hard === true) return result.failure;
     firstFailure ??= result?.failure ?? null;
   }

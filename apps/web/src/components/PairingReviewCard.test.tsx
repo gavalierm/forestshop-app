@@ -276,7 +276,7 @@ it("ručná URL: neplatná adresa sa NEODOŠLE (klientská validácia), platná 
   });
 });
 
-it("📦 Nie je skladom / 🚫 Už sa nebude predávať v PANELI odošlú príslušný terminálny status", async () => {
+it("📦 Dodávateľ nemá skladom / 🚫 Už sa nebude predávať v PANELI odošlú príslušný terminálny status", async () => {
   fetchPairingCandidates.mockResolvedValue([]);
   sendPairingDecision.mockResolvedValue(undefined);
 
@@ -294,7 +294,7 @@ it("už rozhodnutý produkt (terminálny stav) ukáže odznak + vysvetľujúcu p
   const onDecided = vi.fn();
   render(<PairingReviewCard item={DECIDED_UNAVAILABLE_ITEM} role="manazer" onDecided={onDecided} onSessionExpired={() => {}} />);
 
-  expect(screen.getByTestId("pairing-review-decision-badge-PR-3").textContent).toContain("Nie je skladom");
+  expect(screen.getByTestId("pairing-review-decision-badge-PR-3").textContent).toContain("Dodávateľ nemá skladom");
   // Terminálny stav (unavailable/discontinued) nemá "Zmeniť" tlačidlo —
   // len napárované/manuálne rozhodnutia sa dajú "zmeniť na iný link".
   expect(screen.queryByTestId("pairing-review-change-PR-3")).toBeNull();

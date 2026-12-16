@@ -4,10 +4,11 @@ import type { Database } from "../../db/client.js";
 import { catalogSnapshots, ingestIssues, products, variants } from "../../db/schema.js";
 import { log } from "../../logger.js";
 import { applyManualOff, findStockDrops } from "../restock/manual-off.js";
-import { decodeCp1250, parseDelimited } from "./csv.js";
+import { getSupplierWarehouseName } from "../shoptet-writeback/supplier-warehouse.js";
+import { decodeShoptetExport, parseDelimited } from "./csv.js";
 import { logFeedConflictsAfterImport } from "./feed-cross-check.js";
 import { redactSourceLabel } from "./fetcher.js";
-import { mapRow, type RowIssue, type VariantRecord } from "./map-row.js";
+import { mapRow, stockWarehousesFromColumns, type RowIssue, type VariantRecord } from "./map-row.js";
 import { storeRawSnapshot } from "./raw-store.js";
 import { upsertVariantBatch } from "./upsert-variants.js";
 import {
@@ -147,10 +148,7 @@ export async function ingestCatalog(
     // tvar historického výpadku, ktorému má táto fáza zabrániť). `fetchedAt`,
     // `rowCount` a všetko ostatné na riadku ostáva nedotknuté — mení sa LEN
     // `lastConfirmedAt`.
-    await db
-      .update(catalogSnapshots)
-      .set({ lastConfirmedAt: options.now })
-      .where(eq(catalogSnapshots.id, duplicate.id));
+    await db.update(catalogSnapshots).set({ lastConfirmedAt: options.now }).where(eq(catalogSnapshots.id, duplicate.id));
     log.info({ snapshotId: duplicate.id, contentSha256 }, "rovnaký export už bol prijatý");
     return { status: "duplicate", snapshotId: duplicate.id };
   }
@@ -166,7 +164,7 @@ export async function ingestCatalog(
     body: download.body,
   });
 
-  // JEDEN prechod nad `parseDelimited(decodeCp1250(...))`: prvé vyparsované pole
+  // JEDEN prechod nad `parseDelimited(decodeShoptetExport(...))`: prvé vyparsované pole
   // je hlavička, každé ďalšie je dátový riadok. Predtým sa volalo `parseShoptetCsv`
   // (hotové záznamy cez `.rows()`) A ZVLÁŠŤ `parseDelimited` (počítanie
   // poškodených riadkov) nad tou istou 54 MB dekódovanou stránkou — dve
@@ -186,7 +184,9 @@ export async function ingestCatalog(
   try {
     const seen = new Set<string>();
     let isHeaderRow = true;
-    for (const values of parseDelimited(decodeCp1250(download.body))) {
+    // UTF-8 s BOM (export s viacerými skladmi) aj cp1250 — `decodeShoptetExport`.
+    // Poškodené UTF-8 vyhodí v tomto `try` → bežné odmietnutie nižšie.
+    for (const values of parseDelimited(decodeShoptetExport(download.body))) {
       if (isHeaderRow) {
         columns = values;
         isHeaderRow = false;
@@ -280,11 +280,13 @@ export async function ingestCatalog(
       // behu), aj keď samotná hodnota `id` (náhodné UUID) nenesie žiadny
       // časový význam.
       const [previous] = await tx
-        .select({ rowCount: catalogSnapshots.rowCount })
+        .select({ rowCount: catalogSnapshots.rowCount, stockWarehouses: catalogSnapshots.stockWarehouses })
         .from(catalogSnapshots)
         .where(eq(catalogSnapshots.verdict, "accepted"))
         .orderBy(desc(catalogSnapshots.fetchedAt), desc(catalogSnapshots.id))
         .limit(1);
+      // Sklad dodávateľov: export so skladmi bez jeho `stock:<názov>` brána odmietne.
+      const supplierWarehouse = await getSupplierWarehouseName(tx);
 
       // Zlyhané parsovanie je VŽDY "rejected" a nikdy nejde cez `judgeSnapshot` — nemá
       // zmysel posudzovať stĺpce/počet riadkov, ktoré sa nepodarilo zistiť. Veta o
@@ -317,6 +319,8 @@ export async function ingestCatalog(
                 usableRecordCount: records.length,
                 unusableReasonCounts,
                 previousAccepted: options.confirmedRowCount === undefined ? (previous ?? null) : { rowCount: options.confirmedRowCount },
+                supplierWarehouse,
+                previousAcceptedWarehouses: previous?.stockWarehouses ?? null,
               },
               options.limits ?? DEFAULT_SNAPSHOT_LIMITS,
             );
@@ -339,6 +343,9 @@ export async function ingestCatalog(
           // export mal, ale záznam sa aj tak zapisuje (s `rawPath`), aby sa dal
           // pokazený export spätne preskúmať.
           columns: [...columns],
+          // Tvar zásoby (sklady zo `stock:<sklad>`, `null` = jediný `stock`) —
+          // podľa posledného PRIJATÉHO sa rozhoduje spätný zápis stavov.
+          stockWarehouses: stockWarehousesFromColumns(columns),
           verdict: judgement.verdict,
           rejectionReason: judgement.verdict === "rejected" ? judgement.reason : null,
           rawPath,
@@ -466,10 +473,7 @@ export async function ingestCatalog(
       if (existing !== undefined) {
         // Rovnaká confirmation-only aktualizácia ako na hlavnej duplicitnej
         // ceste vyššie — aj TENTO import overil, že katalóg je aktuálny.
-        await db
-          .update(catalogSnapshots)
-          .set({ lastConfirmedAt: options.now })
-          .where(eq(catalogSnapshots.id, existing.id));
+        await db.update(catalogSnapshots).set({ lastConfirmedAt: options.now }).where(eq(catalogSnapshots.id, existing.id));
         log.info(
           { snapshotId: existing.id, contentSha256 },
           "súbežný import rovnakého obsahu — preložené na duplicate",
@@ -508,6 +512,7 @@ export async function ingestCatalog(
         byteSize,
         rowCount,
         columns: [...columns],
+        stockWarehouses: stockWarehousesFromColumns(columns),
         verdict: "rejected",
         rejectionReason: reason,
         rawPath,

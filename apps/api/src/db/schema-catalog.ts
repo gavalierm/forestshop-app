@@ -49,6 +49,12 @@ export const catalogSnapshots = pgTable(
     byteSize: integer("byte_size").notNull(),
     rowCount: integer("row_count").notNull(),
     columns: jsonb("columns").$type<string[]>().notNull(),
+    // Sklady zo stĺpcov `stock:<sklad>` tohto exportu (v poradí exportu);
+    // `null` = export s jediným stĺpcom `stock` (aj všetky riadky spred
+    // dvoch skladov). Spätný zápis stavov podľa POSLEDNÉHO PRIJATÉHO
+    // snapshotu rozhoduje, či smie zapísať `stock`, alebo len
+    // `stock:<sklad dodávateľov>` (`shoptet-writeback/supplier-warehouse.ts`).
+    stockWarehouses: jsonb("stock_warehouses").$type<string[]>(),
     verdict: snapshotVerdict("verdict").notNull(),
     rejectionReason: text("rejection_reason"),
     rawPath: text("raw_path"),
@@ -141,7 +147,11 @@ export const variants = pgTable(
     actionUntil: date("action_until"),
     percentVat: numeric("percent_vat", { precision: 5, scale: 2 }),
     includingVat: boolean("including_vat"),
+    // Súčet všetkých skladov (tak predáva aj e-shop), môže byť záporný.
     stock: integer("stock").notNull(),
+    // `{názov skladu: kusy}` z exportu s viacerými skladmi; `null` pri
+    // exporte s jediným stĺpcom `stock`.
+    stockByWarehouse: jsonb("stock_by_warehouse").$type<Record<string, number>>(),
     availabilityInStockText: text("availability_in_stock_text").notNull(),
     availabilityOutOfStockText: text("availability_out_of_stock_text").notNull(),
     availabilityText: text("availability_text").notNull(),

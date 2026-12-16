@@ -66,7 +66,7 @@ test("úprava znenia e-mailu: vloženie poľa, živý náhľad, uloženie a vrá
   // fixtúra tak ostáva rovnaká pre ďalšie testy aj ďalšie behy.
   await page.getByTestId("mail-template-reset").click();
   await expect(page.getByTestId("mail-template-original")).toBeVisible();
-  await expect(page.getByTestId("mail-template-subject")).toHaveValue("📦 Stav vašej objednávky z Forestshop.sk");
+  await expect(page.getByTestId("mail-template-subject")).toHaveValue("📦 Stav vašej objednávky č. {{cislo_objednavky}} z Forestshop.sk");
 
   // Druhá časť v TOM ISTOM teste (jedno prihlásenie): neplatná šablóna. E2E
   // balík je na strope 30 prihlásení na IP za 5 minút

@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { sql } from "drizzle-orm";
 import { afterEach, expect, it } from "vitest";
 import { mailTemplates, users } from "../src/db/schema.js";
 import { createApp } from "../src/http/app.js";
@@ -153,4 +155,23 @@ it("neznámy druh e-mailu vráti 200 s vysvetlením, nikdy 404", async () => {
   const res = await app.request("/api/mail-templates/vymyslene/reset", jsonRequest(cookie, "POST"));
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ ok: false, error: "Neznámy druh e-mailu." });
+});
+
+it("migrácia doplní číslo objednávky do upraveného znenia „s návrhom náhrady“, ostatný text nechá", async () => {
+  const { db } = await boot("manazer");
+  const migration = await readFile(new URL("../drizzle/0069_order_number_in_alternative_mail.sql", import.meta.url), "utf8");
+  await db.insert(mailTemplates).values({
+    key: "nedostupne_alternativa",
+    subject: "Alternatívy k vášmu tovaru — Forestshop.sk",
+    body: "Produkt **{{nazov_tovaru}}** z vašej objednávky je momentálne **nedostupný**.\n\nDajte nám prosím vedieť.",
+    updatedAt: new Date("2026-09-08T08:38:23Z"),
+  });
+  // Dvakrát: opakované spustenie nesmie číslo zdvojiť.
+  await db.execute(sql.raw(migration));
+  await db.execute(sql.raw(migration));
+  const template = await resolveTemplate(db, "nedostupne_alternativa");
+  expect(template.subject).toBe("Alternatívy k vášmu tovaru z objednávky č. {{cislo_objednavky}} — Forestshop.sk");
+  expect(template.body).toBe(
+    "Produkt **{{nazov_tovaru}}** z vašej objednávky č. **{{cislo_objednavky}}** je momentálne **nedostupný**.\n\nDajte nám prosím vedieť.",
+  );
 });

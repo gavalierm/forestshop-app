@@ -16,6 +16,22 @@ paths:
   (`csv.ts`) a nie knižnica; dekóduje ho vstavaný `TextDecoder("windows-1250")`,
   žiadna závislosť. Hlavička končí bodkočiarkou, takže posledný (265.) stĺpec má
   prázdne meno — `columns` si ho ponecháva, do záznamu riadku sa nedáva.
+  **Export s dvoma skladmi (testovací Shoptet, 14. 12. 2026) je UTF-8 s BOM** —
+  `decodeShoptetExport` (`csv.ts`, aj pre objednávky): BOM → UTF-8 (`fatal`), inak
+  cp1250. Iný dekodér nepíš.
+- **Dva sklady: export nemá `stock` ani `stockLocation`, ale `stock:<presný názov
+  skladu>` pre každý sklad** (diakritika aj medzery ostávajú, premenovanie skladu
+  premenuje stĺpec). Brána prijme `stock` ALEBO aspoň jeden `stock:<sklad>`;
+  prechod z `stock` na sklady nie je dôvod na odmietnutie. **Nový tvar má
+  prednosť:** keď posledný prijatý export mal sklady, export so starým `stock`
+  brána odmietne (`previousAcceptedWarehouses`; pokazená šablóna exportu alebo
+  zrušený sklad by inak vrátili zápis k `stock` = predajňa). Keď je nastavený sklad dodávateľov
+  (`supplier_warehouse_settings`) a export s viacerými skladmi jeho stĺpec nemá,
+  brána export odmietne. `variant.stock` = SÚČET skladov (tak predáva e-shop,
+  nároky ho robia záporným — záporné nie je `invalid_stock`), `variant.
+  stock_by_warehouse` = `{sklad: kusy}` (null pri jednom `stock`),
+  `catalog_snapshot.stock_warehouses` = sklady exportu (null = jeden `stock`) —
+  podľa neho spätný zápis vie tvar e-shopu (`.claude/rules/shoptet-writeback.md`).
 - **`code` je identita variantu. Identita produktu je export's `guid`** (review
   task-5-fix-1), NIE prefix `code` pred prvou lomkou — merané na reálnom exporte,
   prefixové zoskupovanie bolo v oboch smeroch chybné (zlučovalo nesúvisiace
@@ -105,7 +121,7 @@ paths:
   zapisuje (`variantVisibility` 0, jediná viditeľná 1). Od rozhodnutia
   majiteľa 5. 12. 2026 sa surová hodnota ukladá do `variant.variant_visibility`
   (`text not null default ''`) spolu s poradím dátového riadku v exporte
-  `variant.export_row` (1 = prvý; `mapRow(row, exportRow)`, migrácia 0069) —
+  `variant.export_row` (1 = prvý; `mapRow(row, exportRow)`, migrácia 0071) —
   stavový zápis „Už sa nebude predávať" podľa nich vyberá veľkosť, ktorá
   ostane viditeľná (`.claude/rules/shoptet-writeback.md`). Varianty z
   importov pred migráciou majú prázdny reťazec (`''`) a `null`, kým ich ďalší import neprepíše.

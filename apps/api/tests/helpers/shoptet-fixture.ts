@@ -56,6 +56,9 @@ export interface FixtureImport {
   readonly applyEmptyValues: boolean;
 }
 
+// Skutočná adresa začína rovnako (blok IP z 15. 12. 2026), koniec so samotnou IP je vynechaný.
+const LOGIN_ATTACK_PATH = "/we-have-registered-a-login-attack-from-your-ip-address/";
+
 export interface ShoptetFixture {
   readonly baseUrl: string;
   /** Odoslané importy v poradí (rozhodnutie majiteľa 5. 12. 2026: voľbu
@@ -63,6 +66,14 @@ export interface ShoptetFixture {
   readonly imports: () => readonly FixtureImport[];
   setOutcome(mode: FixtureOutcomeMode): void;
   readonly logEntryCount: () => number;
+  /** Audit prihlasovania 15. 12. 2026: počet odoslaných prihlásení (POST /admin/do-login). */
+  readonly loginCount: () => number;
+  /** `/admin/` presmeruje na stránku „login attack" (stav 200, bez prihlasovacieho formulára): hneď, alebo až po odoslaní prihlásenia. */
+  showLoginAttackPage(when: "always" | "after-login" | "never"): void;
+  /** Odoslané prihlásenie nikdy nedostane odpoveď (server spadne uprostred). */
+  dropLoginResponse(): void;
+  /** Zneplatní všetky relácie (ako vypršaná session na strane Shoptetu). */
+  expireSessions(): void;
   /** Seeds ONE pre-existing Log entry, as if a previous import already ran —
    * a real Shoptet instance's Log is NEVER empty (this shop's own Log is
    * already past #12000, confirmed live at #122's design), so every real
@@ -91,6 +102,8 @@ export interface ShoptetFixture {
    * ktorého CSV obsahuje `code`, dopadne `partial`; keď kód v CSV nie je
    * (oprava ho odfiltrovala), import prejde normálne. */
   failImportWhenCsvContainsCode(code: string): void;
+  /** Text každého nahraného CSV v poradí nahrania (s BOM) — na overenie hlavičky. */
+  readonly uploadedCsvs: () => readonly string[];
   close(): Promise<void>;
 }
 
@@ -151,11 +164,17 @@ function countCsvDataRows(csvText: string): number {
 export async function startShoptetFixture(options: ShoptetFixtureOptions): Promise<ShoptetFixture> {
   const app = new Hono();
   let entries: string[] = [];
+  let logins = 0;
+  let sessionGeneration = 0;
+  let loginAttack: "always" | "after-login" | "never" = "never";
+  let dropLogin = false;
+  const validSession = (cookie: string | undefined): boolean => cookie === `ok${String(sessionGeneration)}`;
   let nextId = 100;
   let outcome: FixtureOutcomeMode = "success";
   let failNextImportForm = false; // issue 387 E7 — one-shot, see failNextImportFormOnce() below
   let rejectCodeInCsv: string | null = null; // issue 465 — see failImportWhenCsvContainsCode() below
   const imports: FixtureImport[] = [];
+  const uploaded: string[] = [];
 
   if (options.blocked === true) {
     const blockPage = readFileSync(new URL("../../src/modules/shoptet-http/fixtures/shoptet-block-page.html", import.meta.url), "utf8");
@@ -182,22 +201,27 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
 
   app.get("/admin/", (c) => {
     const cookie = getCookie(c, COOKIE_NAME);
-    return c.html(cookie === "ok" ? dashboardPage() : loginPage(false));
+    if (loginAttack === "always" || (loginAttack === "after-login" && logins > 0)) return c.redirect(LOGIN_ATTACK_PATH, 302);
+    return c.html(validSession(cookie) ? dashboardPage() : loginPage(false));
   });
 
+  app.get(LOGIN_ATTACK_PATH, (c) => c.html("<html><body><h1>We have registered a login attack from your IP address</h1></body></html>"));
+
   app.post("/admin/do-login", async (c) => {
+    logins += 1;
+    if (dropLogin) return new Promise<Response>(() => undefined);
     const body = await c.req.parseBody();
     const email = body["email"];
     const password = body["password"];
     if (email === options.user && password === options.password) {
-      setCookie(c, COOKIE_NAME, "ok", { httpOnly: true, path: "/" });
+      setCookie(c, COOKIE_NAME, `ok${String(sessionGeneration)}`, { httpOnly: true, path: "/" });
       return c.redirect("/admin/", 303);
     }
     return c.redirect("/admin/", 303);
   });
 
   app.get("/admin/import-produktov/", (c) => {
-    if (getCookie(c, COOKIE_NAME) !== "ok") return c.redirect("/admin/", 303);
+    if (!validSession(getCookie(c, COOKIE_NAME))) return c.redirect("/admin/", 303);
     if (failNextImportForm) {
       failNextImportForm = false; // one-shot — consumed, next request is normal again
       return c.html(importPage(true, options.applyEmptyValuesField));
@@ -206,17 +230,18 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
   });
 
   app.get("/admin/import-produktov/log/", (c) => {
-    if (getCookie(c, COOKIE_NAME) !== "ok") return c.redirect("/admin/", 303);
+    if (!validSession(getCookie(c, COOKIE_NAME))) return c.redirect("/admin/", 303);
     return c.html(logPage(entries));
   });
 
   app.post("/admin/import-produktov/do-import", async (c) => {
     importSubmitted = true;
-    if (getCookie(c, COOKIE_NAME) !== "ok") return c.redirect("/admin/", 303);
+    if (!validSession(getCookie(c, COOKIE_NAME))) return c.redirect("/admin/", 303);
     const body = await c.req.parseBody();
     const file = body["file"];
     const text = file instanceof File ? await file.text() : "";
     imports.push({ csv: text.replace(/^\uFEFF/, ""), applyEmptyValues: body["applyEmptyValues"] === "1" });
+    uploaded.push(text);
     const rowCount = countCsvDataRows(text);
     const id = nextId;
     nextId += 1;
@@ -251,6 +276,16 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
       outcome = mode;
     },
     logEntryCount: () => entries.length,
+    loginCount: () => logins,
+    showLoginAttackPage: (when) => {
+      loginAttack = when;
+    },
+    dropLoginResponse: () => {
+      dropLogin = true;
+    },
+    expireSessions: () => {
+      sessionGeneration += 1;
+    },
     seedPastEntry: () => {
       const id = nextId;
       nextId += 1;
@@ -262,6 +297,7 @@ export async function startShoptetFixture(options: ShoptetFixtureOptions): Promi
     failImportWhenCsvContainsCode: (code) => {
       rejectCodeInCsv = code;
     },
+    uploadedCsvs: () => [...uploaded],
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((err) => {

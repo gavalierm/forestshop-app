@@ -12,12 +12,15 @@ export interface ShoptetImportConfig {
   readonly logUrl: string;
   readonly user: string;
   readonly password: string;
+  /** Uložená relácia a záznam prihlásení (`admin-session-store.ts`); produkcia: env `SHOPTET_ADMIN_SESSION_DIR`. */
+  readonly sessionDir?: string;
 }
 
 export function shoptetImportConfigFromBaseUrl(
   adminBaseUrl: string,
   user: string,
   password: string,
+  sessionDir?: string,
 ): ShoptetImportConfig {
   const base = adminBaseUrl.replace(/\/+$/, "");
   return {
@@ -26,6 +29,7 @@ export function shoptetImportConfigFromBaseUrl(
     logUrl: `${base}/admin/import-produktov/log/`,
     user,
     password,
+    ...(sessionDir === undefined ? {} : { sessionDir }),
   };
 }
 
@@ -43,13 +47,15 @@ export interface OrderNoteWritebackConfig {
   readonly adminBaseUrl: string;
   readonly user: string;
   readonly password: string;
+  readonly sessionDir?: string;
 }
 
 export function orderNoteWritebackConfigFromBaseUrl(
   adminBaseUrl: string,
   user: string,
   password: string,
+  sessionDir?: string,
 ): OrderNoteWritebackConfig {
   const base = adminBaseUrl.replace(/\/+$/, "");
-  return { loginUrl: `${base}/admin/`, adminBaseUrl: base, user, password };
+  return { loginUrl: `${base}/admin/`, adminBaseUrl: base, user, password, ...(sessionDir === undefined ? {} : { sessionDir }) };
 }

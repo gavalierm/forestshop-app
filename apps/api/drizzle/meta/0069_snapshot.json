@@ -1,5 +1,5 @@
 {
-  "id": "f9b07417-0ebe-46aa-9070-f1c3d8240f1a",
+  "id": "523e1317-d20c-4ef4-b8f6-f398586490a4",
   "prevId": "912212ae-9ad5-4a08-b53d-4334baf31a25",
   "version": "7",
   "dialect": "postgresql",
@@ -652,19 +652,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "variant_visibility": {
-          "name": "variant_visibility",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "export_row": {
-          "name": "export_row",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "state": {
           "name": "state",
           "type": "variant_state",
@@ -692,12 +679,6 @@
         },
         "missing_since": {
           "name": "missing_since",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "manual_off_at": {
-          "name": "manual_off_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -2481,31 +2462,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.restock_manual_off_baseline": {
-      "name": "restock_manual_off_baseline",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "done_at": {
-          "name": "done_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.restock_settings": {
       "name": "restock_settings",
       "schema": "",
@@ -4154,8 +4110,7 @@
         "vratena_zasielka",
         "objednavka_visi",
         "shoptet_blokovanie",
-        "import_shoptet",
-        "velkost_vypnuta"
+        "import_shoptet"
       ]
     },
     "public.dpd_operation_status": {

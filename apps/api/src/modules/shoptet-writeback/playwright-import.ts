@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { log } from "../../logger.js";
 import { loginToShoptetAdmin, throwIfShoptetBlockPage, watchMainFrameStatus } from "./admin-login.js";
+import { readStorageState, saveStorageState } from "./admin-session-store.js";
 import { guardShoptetAdminSession } from "../shoptet-http/backoff.js";
 import { noteShoptetAdminSession } from "../shoptet-http/request-tally.js";
 import { runInChildProcess } from "./child-runner.js";
@@ -227,12 +228,14 @@ export async function runShoptetImport(options: RunShoptetImportOptions): Promis
       // ale hlučné ANGLE/Vulkan chybové riadky do stderr).
       args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
     });
-    const context = await browser.newContext({ acceptDownloads: false });
+    const storageState = await readStorageState(config.sessionDir);
+    const context = await browser.newContext({ acceptDownloads: false, ...(storageState === undefined ? {} : { storageState }) });
     const page = await context.newPage();
     const navigationStatus = watchMainFrameStatus(page);
     checkBlockPage = () => throwIfShoptetBlockPage(page, navigationStatus());
 
     await loginToShoptetAdmin(page, config);
+    await saveStorageState(context, config.sessionDir);
     const baseline = await captureBaseline(page, config);
     log.info({ baseline: baseline === null ? null : "prítomný" }, "shoptet write-back: baseline Logu zachytený");
 

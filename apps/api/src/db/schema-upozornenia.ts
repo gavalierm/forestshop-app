@@ -37,6 +37,10 @@ export const upozornenieType = pgEnum("upozornenie_type", [
   // vynechané položky objednávok (`orders/skipped-upozornenia.ts`). ZNOVA-
   // OHLÁSITEĽNÁ kategória, najbližší dobrý import kartu zatvorí.
   "import_shoptet",
+  // E-shop má viac skladov a appka nevie, ktorý je sklad dodávateľov — spätný
+  // zápis stavov sa zastavil (`shoptet-writeback/run-state-writeback.ts`).
+  // ZNOVA-OHLÁSITEĽNÁ kategória, najbližší povolený zápis kartu zatvorí.
+  "sklad_dodavatelov",
   // Veľkosť vypnutá (zásoba klesla na 0), hoci ju dodávateľ v tom čase
   // potvrdene mal — „Vypredané → Skladom" ju nezapne, operátor posúdi
   // (rozhodnutie majiteľa 3. 12. 2026, `restock/manual-off.ts`).

@@ -455,7 +455,7 @@ paths:
   poradí riadkov exportu (`variant.export_row`), keď žiadna, prvá zo všetkých
   (bez poradia, t. j. import pred stĺpcom, idú na koniec, medzi sebou podľa
   kódu). Stredná veľkosť z rozsahu sa už nepoužíva. Oba stĺpce ukladá
-  katalógový import (migrácia 0069);
+  katalógový import (migrácia 0071);
   `productVisibility=detailOnly` LEN keď je produkt dnes `visible`/`detailOnly`
   (skrytý/blokovaný ostáva, stĺpec sa preň neposiela). Produkt bez variantov
   (prázdny `pairCode`) `variantVisibility` nedostane. **Poistka pred prvým
@@ -517,3 +517,29 @@ paths:
   známej poznámke produktu LEN prvý odkaz (bez neho vloží odkaz na začiatok);
   produktová aj split (per-veľkosť) cesta volajú tú istú funkciu nad
   poznámkou PRODUKTU. Podrobne `.claude/rules/catalog.md`.
+- **Dva sklady: stavový zápis NIKDY nepíše `stock`, keď posledný prijatý export
+  má stĺpce `stock:<sklad>`** (testovací Shoptet 14. 12. 2026: starý `stock` pri
+  importe ide do PREDVOLENÉHO skladu = predajne). `resolveStateStockColumn`
+  (`supplier-warehouse.ts`) rozhoduje z `catalog_snapshot.stock_warehouses`
+  posledného prijatého (poradie `fetched_at` ako brána katalógu) a z POSLEDNEJ
+  KONTROLY exportu (`coalesce(last_confirmed_at, fetched_at)`, aj duplikát):
+  zápis ide, len keď posledná kontrola je prijatý export s tvarom posledného
+  prijatého. Odmietnutý export (aj nečitateľný bez hlavičky) alebo duplikát
+  staršieho exportu s iným tvarom → zastaviť, aj pri jednom sklade (môže to
+  byť e-shop s novým skladom). Posledná kontrola staršia než 3 hodiny
+  (`STOCK_SHAPE_MAX_AGE_MS`, sťahovanie zlyháva) → zastaviť. Výber názvu v nastavení ponúka aj sklady
+  novších odmietnutých exportov (premenovaný sklad), a
+  z nastavenia `supplier_warehouse_settings.name` (Párovanie → Sklad
+  dodávateľov, `GET/PUT /api/pairing-review/supplier-warehouse`): jeden sklad →
+  `stock`; viac skladov + nastavený sklad, ktorý export má → `stock:<sklad>`;
+  inak (aj bez prijatého exportu) NIČ nenahrá a založí kartu `sklad_dodavatelov`
+  (pri každom behu); ak čaká aspoň jedno rozhodnutie, beh vráti `stopped` a
+  `shoptetWritebackJob` vyhodí (`job_run` = failure) — bez čakajúcich
+  rozhodnutí je to `nothing_changed`, aby Plánovač nehlásil chybu každú hodinu.
+  Restock (`restock/run.ts`, zásoba 999999) berie stĺpec z toho istého
+  `resolveStateStockColumn` (`buildRestockCsv(rows, stockColumn)`); pri `ok: false`
+  nenahrá nič a vráti `stopped` s dôvodom, `runObservedRestock` (`scheduler/jobs.ts`)
+  beh vyhodí (`job_run` = failure). Kartu `sklad_dodavatelov` zakladá iba stavový
+  zápis. Linkový import skladový stĺpec nemá — `csv.ts` to overí pri
+  načítaní modulu (`assertNoStockColumn`). Nový zápis do Shoptetu so zásobou
+  musí ísť cez `resolveStateStockColumn`, nikdy s pevným `stock`.

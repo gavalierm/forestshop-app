@@ -421,8 +421,15 @@ paths:
   na zavretie. Nový problém načítania = karta typu `import_shoptet` cez
   `upsertUpozornenie`, pruh ju ukáže sám. V e2e ho zapína `scripts/e2e-import-problem.ts`;
   zámerne nemá `role="alert"`, aby nekolidoval s `getByRole("alert")` v iných specoch.
-- **ÔSMA pgEnum hodnota `velkost_vypnuta` (migrácia 0069, za `import_shoptet`
-  z 0068; `ADD VALUE` bez použitia v DDL — `database.md` issue 476 precedens;
+- **`sklad_dodavatelov` (migrácia 0070, `ADD VALUE` bez použitia v DDL): e-shop má
+  viac skladov a appka nevie, ktorý je sklad dodávateľov — stavový zápis do
+  Shoptetu stojí** (`shoptet-writeback/supplier-warehouse.ts`). Znova-ohlásiteľná
+  kategória, jeden dedupKey `zapis-stavov:sklad-dodavatelov`: každý zastavený beh
+  kartu obnoví, beh so známym skladom ju zatvorí (`autoResolveByDedupKey`). Odkaz
+  `/?tab=pairing-review` („Nastaviť sklad dodávateľov"), štítky v `TYPE_LABELS`
+  (Card aj ResolvedList), `LINK_LABELS` a Zod enum v `upozorneniaApi.ts`.
+- **DEVIATA pgEnum hodnota `velkost_vypnuta` (migrácia 0071, za `sklad_dodavatelov`
+  z 0070; `ADD VALUE` bez použitia v DDL — `database.md` issue 476 precedens;
   v tej istej migrácii len `CREATE TABLE restock_manual_off_baseline` a
   `ADD COLUMN` na `variant`: `manual_off_at`, `variant_visibility`,
   `export_row`).** Karta „Veľkosť <kód> vypnutá,

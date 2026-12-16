@@ -33,7 +33,9 @@ describe("Vypredané → Skladom: texty dostupnosti", () => {
 
   beforeEach(async () => {
     ({ db, close } = await withCleanDb());
-    snapshotId = await insertTestSnapshot(db);
+    // Restock berie skladový stĺpec z posledného prijatého exportu (`resolveStateStockColumn`),
+    // ten nesmie byť starší než 3 hodiny — jeden sklad = `stock`.
+    snapshotId = await insertTestSnapshot(db, { fetchedAt: NOW });
     await setRestockEnabled(db, true, NOW);
   });
   afterEach(async () => {

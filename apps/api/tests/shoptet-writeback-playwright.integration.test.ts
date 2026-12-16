@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildWritebackCsv } from "../src/modules/shoptet-writeback/csv.js";
 import { runShoptetImport, runShoptetImportIsolated } from "../src/modules/shoptet-writeback/playwright-import.js";
@@ -378,5 +381,57 @@ describe("runShoptetImportIsolated (dieťa proces, issue 313)", () => {
       ).rejects.toThrow(/prihlásenie/i);
     },
     TEST_TIMEOUT_MS,
+  );
+});
+
+// Audit prihlasovania 15. 12. 2026: Shoptet zablokoval IP po sérii prihlásení.
+// Uložená relácia (`admin-session-store.ts`) musí platiť medzi behmi aj medzi
+// dieťa procesmi; nové prihlásenie iba pri vypršanej relácii a najviac jedno
+// v limite (nikdy proti reálnemu Shoptetu).
+describe("uložená relácia administrácie (audit prihlasovania)", () => {
+  let fixture: ShoptetFixture | undefined;
+  let sessionDir: string | undefined;
+
+  afterEach(async () => {
+    await fixture?.close();
+    fixture = undefined;
+    if (sessionDir !== undefined) await rm(sessionDir, { recursive: true, force: true });
+    sessionDir = undefined;
+  });
+
+  it(
+    "dva behy po sebe (aj v dieťa procesoch) a dva súbežné behy pošlú jedno prihlásenie; po vypršaní hneď ďalšie nepošle",
+    async () => {
+      fixture = await startShoptetFixture({ user: "manager", password: "tajneheslo" });
+      fixture.seedPastEntry();
+      sessionDir = await mkdtemp(join(tmpdir(), "shoptet-admin-session-"));
+      const config = {
+        loginUrl: `${fixture.baseUrl}/admin/`,
+        importUrl: `${fixture.baseUrl}/admin/import-produktov/`,
+        logUrl: `${fixture.baseUrl}/admin/import-produktov/log/`,
+        user: "manager",
+        password: "tajneheslo",
+        sessionDir,
+      };
+      const run = (): Promise<{ ok: boolean }> =>
+        runShoptetImportIsolated({
+          config,
+          csv: buildWritebackCsv([{ code: "A/S", pairCode: "1", internalNote: "https://dodavatel.example/a" }]),
+          expectedRows: 1,
+          resultPollRetries: 3,
+          resultPollWaitMs: 100,
+        });
+
+      expect((await run()).ok).toBe(true);
+      expect((await run()).ok).toBe(true);
+      const [a, b] = await Promise.all([run(), run()]);
+      expect(a.ok && b.ok).toBe(true);
+      expect(fixture.loginCount()).toBe(1);
+
+      fixture.expireSessions();
+      await expect(run()).rejects.toThrow(/neposlalo/);
+      expect(fixture.loginCount()).toBe(1);
+    },
+    TEST_TIMEOUT_MS * 3,
   );
 });
