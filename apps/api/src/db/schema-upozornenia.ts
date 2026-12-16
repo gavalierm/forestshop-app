@@ -50,6 +50,12 @@ export const upozornenieType = pgEnum("upozornenie_type", [
   // značku `variant.manual_off_at` (rozhodnutie majiteľa 6. 12. 2026,
   // `resolveUpozornenie`) — restock ju potom smie zapnúť.
   "velkost_vypnuta",
+  // „Predaj skončil" pri produkte, ktorý má kusy v sklade predajne: appka
+  // zapísala iba 0 v sklade dodávateľov, nič neskryla a rozhodnutie čaká
+  // (`shoptet-writeback/select-states.ts`). dedupKey
+  // `predaj-skoncil-kusy:<productKey>`; stavový zápis kartu zatvorí sám, keď
+  // import ukáže, že predajňa kusy nemá („dokončené po doprodaní").
+  "predaj_skoncil_kusy",
 ]);
 export const upozornenieSource = pgEnum("upozornenie_source", ["vlastne", "appka"]);
 

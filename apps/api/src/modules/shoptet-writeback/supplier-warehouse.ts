@@ -1,6 +1,6 @@
-import { desc, eq, gt, sql } from "drizzle-orm";
+import { desc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
-import { catalogSnapshots, supplierWarehouseSettings } from "../../db/schema.js";
+import { catalogSnapshots, supplierWarehouseSettings, variants } from "../../db/schema.js";
 import { log } from "../../logger.js";
 import { STOCK_WAREHOUSE_PREFIX } from "../catalog/map-row.js";
 import { autoResolveByDedupKey, upsertUpozornenie } from "../upozornenia/service.js";
@@ -196,6 +196,60 @@ export async function resolveStateStockColumn(db: SelectExecutor, now: Date): Pr
     };
   }
   return { ok: true, column: `${STOCK_WAREHOUSE_PREFIX}${name}` };
+}
+
+/** Názov skladu dodávateľov zo stĺpca zásoby; `null` = jeden sklad (`stock`). */
+export function supplierWarehouseOfColumn(column: StateStockColumn): string | null {
+  return column === "stock" ? null : column.slice(STOCK_WAREHOUSE_PREFIX.length);
+}
+
+/**
+ * Stĺpec zásoby pre ZOBRAZENIE (overovací zoznam automatiky) — rovnaký tvar ako
+ * `resolveStateStockColumn`, ale bez kontroly čerstvosti a istoty posledného
+ * exportu (zápis ich kontroluje sám). `null` = viac skladov a sklad
+ * dodávateľov nie je nastavený alebo ho posledný prijatý export nemá.
+ */
+export async function currentStockColumn(db: SelectExecutor): Promise<StateStockColumn | null> {
+  const shape = await lastAcceptedStockShape(db);
+  if (shape.kind !== "multi") return "stock";
+  const name = await getSupplierWarehouseName(db);
+  return name !== null && shape.warehouses.includes(name) ? `${STOCK_WAREHOUSE_PREFIX}${name}` : null;
+}
+
+type UpdateExecutor = Pick<Database, "update">;
+
+/**
+ * Po POTVRDENOM zápise zásoby do Shoptetu (automatika aj stavový zápis) ju
+ * zapíše aj do našej DB: pri viacerých skladoch `stock_by_warehouse[sklad
+ * dodávateľov]` = zapísaná hodnota a `stock` = súčet skladov (sklad predajne
+ * ostáva z posledného importu), pri jednom sklade `stock` = zapísaná hodnota.
+ * Zápis 0 si variant pamätá (`app_off_written_at`) — katalógový import podľa
+ * toho nezamení vlastný zápis appky za ručné vypnutie či zapnutie
+ * (`restock/manual-off.ts`).
+ */
+export async function recordWrittenStock(
+  db: UpdateExecutor,
+  codes: readonly string[],
+  value: number,
+  column: StateStockColumn,
+  writtenAt: Date,
+): Promise<void> {
+  if (codes.length === 0) return;
+  const warehouse = supplierWarehouseOfColumn(column);
+  const offAt = value <= 0 ? { appOffWrittenAt: writtenAt } : {};
+  if (warehouse === null) {
+    await db.update(variants).set({ stock: value, ...offAt }).where(inArray(variants.code, [...codes]));
+    return;
+  }
+  const merged = sql`coalesce(${variants.stockByWarehouse}, '{}'::jsonb) || jsonb_build_object(${warehouse}::text, ${value}::integer)`;
+  await db
+    .update(variants)
+    .set({
+      stockByWarehouse: merged,
+      stock: sql`(select coalesce(sum(e.value::integer), 0)::integer from jsonb_each_text(${merged}) as e)`,
+      ...offAt,
+    })
+    .where(inArray(variants.code, [...codes]));
 }
 
 /** Karta v Upozorneniach (zdieľaná zapisovacia cesta); jej zlyhanie len zaloguje — zápis do Shoptetu sa aj tak nespustí. */

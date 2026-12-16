@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { pairingDecisions, variants } from "../../db/schema.js";
 import { log } from "../../logger.js";
@@ -10,7 +10,9 @@ import {
   type AvailabilityField,
   type ShopWriteState,
 } from "../shop-availability/states.js";
-import type { StateCsvRow } from "./csv.js";
+import type { StateCsvRow, StateStockColumn } from "./csv.js";
+import { shopPieces, type SaleEndedShopStock } from "./sale-ended-shop-stock.js";
+import { supplierWarehouseOfColumn } from "./supplier-warehouse.js";
 
 /** Terminálne rozhodnutia Párovania, ktoré majú stavový zápis. */
 type StateWritebackStatus = "unavailable" | "discontinued";
@@ -37,6 +39,15 @@ export interface SelectedStateWriteback {
   /** Kódy vypredaných riadkov s iným ručným textom dostupnosti — appka ho
    * nemení, iba ohlási (log + výsledok behu). */
   readonly customTextCodes: readonly string[];
+  /** „Predaj skončil" pri produkte s kusmi v sklade predajne (len viac
+   * skladov): riadky nesú iba 0 v sklade dodávateľov, rozhodnutie ostáva
+   * čakajúce (neoznačí sa) a vznikne karta. */
+  readonly pendingSaleEnded: readonly SaleEndedShopStock[];
+  /** Ručné značky veľkostí z tlačidla „Dodávateľ nemá", ktoré riadky (`sizeMark`)
+   * zapisujú — po úspechu sa označia (`markSizeMarksSynced`). */
+  readonly sizeMarkCodes: readonly string[];
+  /** Značky ukončených veľkostí — niet čo zapísať, označia sa hneď. */
+  readonly sizeMarkNoopCodes: readonly string[];
 }
 
 export interface ClearAvailabilityRow {
@@ -56,6 +67,9 @@ interface DecisionVariant {
   readonly productKey: string;
   readonly status: StateWritebackStatus;
   readonly code: string;
+  readonly name: string;
+  readonly sizeLabel: string | null;
+  readonly stockByWarehouse: Readonly<Record<string, number>> | null;
   readonly pairCode: string | null;
   readonly state: "sellable" | "out_of_stock" | "discontinued";
   readonly productVisibility: string;
@@ -122,7 +136,8 @@ function discontinuedRows(productVariants: readonly DecisionVariant[]): StateCsv
  * (unavailable/discontinued) — `good`/`manual` nikdy stavovú CSV riadok
  * nedostanú (idú cez existujúci `internalNote` zápis, issue 122).
  */
-export async function selectChangedStateDecisions(db: Database): Promise<SelectedStateWriteback> {
+export async function selectChangedStateDecisions(db: Database, stockColumn: StateStockColumn | null): Promise<SelectedStateWriteback> {
+  const supplierWarehouse = stockColumn === null ? null : supplierWarehouseOfColumn(stockColumn);
   const changedCondition = and(
     inArray(pairingDecisions.status, ["unavailable", "discontinued"]),
     or(isNull(pairingDecisions.stateSyncedAt), lt(pairingDecisions.stateSyncedAt, pairingDecisions.updatedAt)),
@@ -131,6 +146,9 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
   const rows = await db
     .select({
       code: variants.code,
+      name: variants.name,
+      sizeLabel: variants.sizeLabel,
+      stockByWarehouse: variants.stockByWarehouse,
       pairCode: variants.pairCode,
       state: variants.state,
       productVisibility: variants.productVisibility,
@@ -172,10 +190,33 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
   const stateRows: StateCsvRow[] = [];
   const clearRows: ClearAvailabilityRow[] = [];
   const customTextCodes: string[] = [];
+  const pendingSaleEnded: SaleEndedShopStock[] = [];
   for (const [productKey, productVariants] of byProduct) {
     const first = productVariants[0];
     if (first === undefined) continue;
     const discontinued = first.status === "discontinued";
+    // Predaj skončil pri kusoch v predajni (len viac skladov, rozhodnutie
+    // majiteľa 16. 12. 2026): iba 0 v sklade dodávateľov pri všetkých
+    // veľkostiach (bez textu, bez skrytia, bez detailOnly), rozhodnutie čaká.
+    // Veľkosť, ktorá už má 0 v sklade dodávateľov (DB po zápise,
+    // `recordWrittenStock`), sa neposiela znova.
+    if (discontinued && supplierWarehouse !== null) {
+      const withPieces = productVariants.filter((v) => shopPieces(v.stockByWarehouse, supplierWarehouse) > 0);
+      if (withPieces.length > 0) {
+        pendingSaleEnded.push({
+          productKey,
+          productName: first.name,
+          sizes: withPieces.map((v) => ({ label: v.sizeLabel ?? v.code, pieces: shopPieces(v.stockByWarehouse, supplierWarehouse) })),
+        });
+        const write = availabilityWrite("sold_out");
+        stateRows.push(
+          ...productVariants
+            .filter((v) => v.stockByWarehouse?.[supplierWarehouse] !== write.stock)
+            .map((v) => ({ productKey, code: v.code, pairCode: v.pairCode ?? "", ...write })),
+        );
+        continue;
+      }
+    }
     // Poistka pred prvým importom po nasadení: variant bez uloženého poradia
     // riadku (`export_row` NULL — ešte nebol importovaný so stĺpcami
     // `variant_visibility`/`export_row`) nedáva podklad na výber JEDINEJ
@@ -234,5 +275,53 @@ export async function selectChangedStateDecisions(db: Database): Promise<Selecte
     );
   }
 
-  return { productKeys, noopProductKeys, rows: stateRows, clearRows, customTextCodes };
+  const sizeMarks = await selectSizeMarks(db);
+  for (const v of sizeMarks.rows) stateRows.push(v);
+
+  return {
+    productKeys,
+    noopProductKeys,
+    rows: stateRows,
+    clearRows,
+    customTextCodes,
+    pendingSaleEnded,
+    sizeMarkCodes: sizeMarks.rows.map((r) => r.code),
+    sizeMarkNoopCodes: sizeMarks.noopCodes,
+  };
+}
+
+/**
+ * Ručné značky veľkostí z tlačidla „Dodávateľ nemá" (`pairing-review/size-marks.ts`),
+ * ktoré ešte nie sú v Shoptete (`manual_off_synced_at` chýba alebo je starší
+ * než značka): riadok `code;pairCode;<sklad>` = 0 cez ten istý `buildStatesCsv`
+ * ako rozhodnutia produktov. Ukončená veľkosť sa nezapisuje (noop). Variant
+ * chýbajúci z exportu sa neposiela (issue 465).
+ */
+async function selectSizeMarks(db: Database): Promise<{ readonly rows: readonly StateCsvRow[]; readonly noopCodes: readonly string[] }> {
+  const marked = await db
+    .select({
+      productKey: variants.productKey,
+      code: variants.code,
+      pairCode: variants.pairCode,
+      variantVisibility: variants.variantVisibility,
+      availabilityText: variants.availabilityText,
+      availabilityInStockText: variants.availabilityInStockText,
+      availabilityOutOfStockText: variants.availabilityOutOfStockText,
+    })
+    .from(variants)
+    .where(
+      and(
+        isNotNull(variants.manualOffAt),
+        or(isNull(variants.manualOffSyncedAt), lt(variants.manualOffSyncedAt, variants.manualOffAt)),
+        isNull(variants.missingSince),
+      ),
+    )
+    .orderBy(variants.code);
+  const write = availabilityWrite("sold_out");
+  return {
+    rows: marked
+      .filter((v) => !isSaleEndedVariant(v))
+      .map((v) => ({ productKey: v.productKey, code: v.code, pairCode: v.pairCode ?? "", ...write, sizeMark: true as const })),
+    noopCodes: marked.filter((v) => isSaleEndedVariant(v)).map((v) => v.code),
+  };
 }

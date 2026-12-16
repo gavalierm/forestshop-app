@@ -1,5 +1,5 @@
 {
-  "id": "f9cc1372-d52d-42af-966f-240ccfb02fc6",
+  "id": "aa32be18-b19c-424b-a7e2-7188a6f73deb",
   "prevId": "fa8b3f0b-df68-43d5-b28a-ee9921d52b2b",
   "version": "7",
   "dialect": "postgresql",
@@ -710,6 +710,18 @@
         },
         "manual_off_at": {
           "name": "manual_off_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "manual_off_synced_at": {
+          "name": "manual_off_synced_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "app_off_written_at": {
+          "name": "app_off_written_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -4199,7 +4211,8 @@
         "shoptet_blokovanie",
         "import_shoptet",
         "sklad_dodavatelov",
-        "velkost_vypnuta"
+        "velkost_vypnuta",
+        "predaj_skoncil_kusy"
       ]
     },
     "public.dpd_operation_status": {

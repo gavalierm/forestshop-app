@@ -13,6 +13,7 @@ import {
 import { useLiveSupplierInfo } from "../useLiveSupplierInfo.js";
 import { PairingReviewDecisionPanel } from "./PairingReviewDecisionPanel.js";
 import { ChosenCandidateExtras, TerminalButtons } from "./PairingReviewPanelParts.js";
+import { PairingReviewSizeMarks } from "./PairingReviewSizeMarks.js";
 import { PairingReviewSplitPanel } from "./PairingReviewSplitPanel.js";
 
 // issue 387 E5: karta jedného produktu, vyčlenená VOPRED z `PairingReviewSection.tsx`
@@ -64,7 +65,7 @@ const DECISION_BADGE_LABELS: Readonly<Record<NonNullable<PairingReviewItem["deci
   good: "✓ Dobré",
   manual: "✓ Vybraný link",
   unavailable: "📦 Dodávateľ nemá skladom",
-  discontinued: "🚫 Už sa nebude predávať",
+  discontinued: "🚫 Predaj skončil",
   split: "✂ Rozdelené na veľkosti",
 };
 
@@ -233,6 +234,8 @@ export function PairingReviewCard({
   // "produkt UŽ MÁ rozhodnutie split" (rovnaký princíp ako stará appky's
   // `splitOpen.has(p.key) || s === 'split'`).
   const showSplitPanel = splitOpen || item.decision?.status === "split";
+  // Ručná značka produktu (Dodávateľ nemá skladom / Predaj skončil): „Zrušiť značku" ju vráti automatike.
+  const isMark = item.decision?.status === "unavailable" || item.decision?.status === "discontinued";
 
   return (
     <div className="card pairing-review-card" data-testid={`pairing-review-card-${item.productKey}`}>
@@ -390,7 +393,7 @@ export function PairingReviewCard({
                         </button>
                       )}
                       <button type="button" className="btn ghost sm" disabled={busy} onClick={() => { submit({ status: "revert" }); }} data-testid={`pairing-review-revert-${item.productKey}`}>
-                        ↩ Vrátiť
+                        {isMark ? "Zrušiť značku" : "↩ Vrátiť"}
                       </button>
                     </div>
                   )}
@@ -398,11 +401,14 @@ export function PairingReviewCard({
                   {/* issue 398 — vysvetlenie dôsledku pri už rozhodnutom
                       terminálnom stave: appka SAMA nič na eshope nemení hneď,
                       reálne prepnutie robí nočná automatika (E7 stavový writeback). */}
-                  {item.decision !== null && !panelOpen && (item.decision.status === "unavailable" || item.decision.status === "discontinued") && (
+                  {item.decision !== null && !panelOpen && isMark && (
                     <p className="pairing-review-terminal-note" data-testid={`pairing-review-terminal-note-${item.productKey}`}>
-                      Reálne prepnutie viditeľnosti na eshope urobí nočná automatika (stavový zápis) — toto rozhodnutie je len príprava naň.
+                      Zápis do e-shopu urobí nočná automatika (stavový zápis). Značka má prednosť: automatika produkt nezapne, kým značku nezrušíš.
                     </p>
                   )}
+
+                  {/* Ručné značky veľkostí (rozhodnutie majiteľa 16. 12. 2026). */}
+                  {item.variantCount > 1 && !panelOpen && <PairingReviewSizeMarks productKey={item.productKey} onSessionExpired={onSessionExpired} />}
 
                   {/* issue 398 — posledná podoba starej appky: KOLEKTÍVNY riadok
                       všetkých možností priamo na karte, žiadny "✗ Zlé" medzikrok. */}

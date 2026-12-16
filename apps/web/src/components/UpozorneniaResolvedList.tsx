@@ -27,6 +27,8 @@ const TYPE_LABELS: Readonly<Record<ResolvedUpozornenieRow["type"], string>> = {
   sklad_dodavatelov: "Sklad dodávateľov",
   // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: veľkosť vypnutá, hoci ju dodávateľ má — posúdiť.
   velkost_vypnuta: "Vypnutá veľkosť",
+  // Rozhodnutie majiteľa 16. 12. 2026: Predaj skončil čaká, kým predajňa nepredá kusy.
+  predaj_skoncil_kusy: "Predaj skončil, kusy v predajni",
 };
 
 export function UpozorneniaResolvedList({

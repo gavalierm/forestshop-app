@@ -1,11 +1,13 @@
 import type { Database } from "../../db/client.js";
+import { log } from "../../logger.js";
 import { AVAILABILITY_FIELDS } from "../shop-availability/states.js";
-import { buildClearAvailabilityCsv, buildStatesCsv, dedupeStateRowsByCode, groupStateRowsByColumns } from "./csv.js";
+import { buildClearAvailabilityCsv, buildStatesCsv, dedupeStateRowsByCode, groupStateRowsByColumns, type StateCsvRow } from "./csv.js";
 import type { ShoptetImportConfig } from "./config.js";
 import { markStateSynced } from "./mark-state-synced.js";
 import { runShoptetImportIsolated, type ShoptetImportOutcome } from "./playwright-import.js";
+import { completeSaleEndedShopStockCards, markSizeMarksSynced, raiseSaleEndedShopStockCards } from "./sale-ended-shop-stock.js";
 import { selectChangedStateDecisions } from "./select-states.js";
-import { raiseSupplierWarehouseCard, resolveStateStockColumn, resolveSupplierWarehouseCard } from "./supplier-warehouse.js";
+import { raiseSupplierWarehouseCard, recordWrittenStock, resolveStateStockColumn, resolveSupplierWarehouseCard } from "./supplier-warehouse.js";
 
 export type StateWritebackRunResult =
   | { readonly status: "nothing_changed" }
@@ -19,6 +21,8 @@ export type StateWritebackRunResult =
       /** Vypredané veľkosti s iným ručným textom dostupnosti — appka ho
        * nemení, iba ohlási (rozhodnutie majiteľa 7. 12. 2026). */
       readonly customAvailabilityTextCodes: readonly string[];
+      /** „Predaj skončil" dokončený až teraz, keď predajňa kusy predala (len keď nejaký je). */
+      readonly completedAfterSellOut?: readonly string[];
     }
   | {
       readonly status: "failed";
@@ -28,6 +32,7 @@ export type StateWritebackRunResult =
       readonly failed: number | null;
       readonly errorDetail: string | null;
       readonly customAvailabilityTextCodes: readonly string[];
+      readonly completedAfterSellOut?: readonly string[];
     };
 
 /**
@@ -96,12 +101,25 @@ export async function runShoptetStateWriteback(
     await raiseSupplierWarehouseCard(db, stockColumn.reason, now);
   }
 
-  const { productKeys, noopProductKeys, rows, clearRows, customTextCodes } = await selectChangedStateDecisions(db);
+  const { productKeys, noopProductKeys, rows, clearRows, customTextCodes, pendingSaleEnded, sizeMarkCodes, sizeMarkNoopCodes } =
+    await selectChangedStateDecisions(db, stockColumn.ok ? stockColumn.column : null);
   // Produkt bez riadku na zápis (všetky živé veľkosti už ukončené) — niet čo
-  // poslať, označí sa hneď, inak by sa vyberal donekonečna.
+  // poslať, označí sa hneď, inak by sa vyberal donekonečna. Rovnako značka
+  // ukončenej veľkosti.
   await markStateSynced(db, noopProductKeys, now);
+  await markSizeMarksSynced(db, sizeMarkNoopCodes, now);
+  // Predaj skončil pri kusoch v predajni: rozhodnutie čaká, karta to oznámi.
+  if (stockColumn.ok) await raiseSaleEndedShopStockCards(db, pendingSaleEnded, now);
   if (rows.length === 0) return { status: "nothing_changed" };
   if (!stockColumn.ok) return { status: "stopped", reason: stockColumn.reason };
+  const column = stockColumn.column;
+  // Riadky, po ktorých úspechu sa označí ROZHODNUTIE produktu: nie značka
+  // veľkosti (`sizeMark`) a nie čakajúci „Predaj skončil" (kusy v predajni).
+  const pending = new Set(pendingSaleEnded.map((p) => p.productKey));
+  const sizeMarks = new Set(sizeMarkCodes);
+  const decisionKeys = (group: readonly { readonly productKey: string; readonly sizeMark?: true }[]): string[] => [
+    ...new Set(group.filter((r) => r.sizeMark !== true && !pending.has(r.productKey)).map((r) => r.productKey)),
+  ];
 
   // `dedupeStateRowsByCode` sa volá TU (nie len vnútri `buildStatesCsv`),
   // aby `expectedRows` (Log-overenie výsledku importu, `log-attribution.ts`)
@@ -114,17 +132,21 @@ export async function runShoptetStateWriteback(
   // Posledná fáza každého produktu (0 = viditeľné riadky, 1 = skrytie, 2+ =
   // vyprázdňovacie) — `stateSyncedAt` sa označí až po jej úspechu.
   const lastPhase = new Map<string, number>();
-  for (const r of deduped) lastPhase.set(r.productKey, Math.max(lastPhase.get(r.productKey) ?? 0, r.variantVisibility === "0" ? 1 : 0));
+  for (const r of deduped) {
+    if (r.sizeMark === true || pending.has(r.productKey)) continue;
+    lastPhase.set(r.productKey, Math.max(lastPhase.get(r.productKey) ?? 0, r.variantVisibility === "0" ? 1 : 0));
+  }
   clearPhases.forEach((phase, i) => {
     for (const r of phase.rows) lastPhase.set(r.productKey, 2 + i);
   });
   const finishedAfter = (phase: number, keys: readonly string[]): string[] => keys.filter((key) => lastPhase.get(key) === phase);
   // Poistky (neplatný alebo predvolený text dostupnosti, iný tvar
   // vyprázdňovacieho CSV) vyhodia ešte PRED prvým nahratím.
-  const firstPhase = groupStateRowsByColumns(deduped.filter((r) => r.variantVisibility !== "0")).map((group) => ({ group, csv: buildStatesCsv(group, stockColumn.column) }));
-  for (const group of groupStateRowsByColumns(hidden)) buildStatesCsv(group, stockColumn.column);
+  const firstPhase = groupStateRowsByColumns(deduped.filter((r) => r.variantVisibility !== "0")).map((group) => ({ group, csv: buildStatesCsv(group, column) }));
+  for (const group of groupStateRowsByColumns(hidden)) buildStatesCsv(group, column);
   for (const phase of clearPhases) clearCsv(phase.field, phase.rows);
 
+  const completedAfterSellOut: string[] = [];
   type Failed = Extract<StateWritebackRunResult, { status: "failed" }>;
   const failedResult = (processed: number | null, failed: number | null, errorDetail: string | null): Failed => ({
     status: "failed",
@@ -134,6 +156,7 @@ export async function runShoptetStateWriteback(
     failed,
     errorDetail,
     customAvailabilityTextCodes: customTextCodes,
+    ...(completedAfterSellOut.length > 0 ? { completedAfterSellOut } : {}),
   });
   // `null` = úspech; tvrdé zlyhanie (`hard`) beh zastaví.
   const importCsv = async (
@@ -162,20 +185,35 @@ export async function runShoptetStateWriteback(
     applyEmptyValues: boolean,
   ): Promise<{ readonly failure: Failed; readonly hard: boolean } | null> => {
     const result = await importCsv(expectedRows, csv, applyEmptyValues);
-    if (result === null) await markStateSynced(db, finishedAfter(phase, keys), now);
-    else for (const key of keys) failedProducts.add(key);
+    if (result === null) {
+      const finished = finishedAfter(phase, keys);
+      await markStateSynced(db, finished, now);
+      completedAfterSellOut.push(...(await completeSaleEndedShopStockCards(db, finished, now)));
+    } else for (const key of keys) failedProducts.add(key);
+    return result;
+  };
+  // Hlavné fázy nesú zásobu: po úspechu ju zapíše aj do DB (`recordWrittenStock`,
+  // 0 v sklade dodávateľov) a označí poslané značky veľkostí.
+  const runStockGroup = async (phase: number, group: readonly StateCsvRow[], csv: Buffer): Promise<{ readonly failure: Failed; readonly hard: boolean } | null> => {
+    const result = await runGroup(phase, decisionKeys(group), group.length, csv, false);
+    if (result === null) {
+      for (const stock of new Set(group.map((r) => r.stock))) {
+        await recordWrittenStock(db, group.filter((r) => r.stock === stock).map((r) => r.code), stock, column, new Date());
+      }
+      await markSizeMarksSynced(db, group.filter((r) => sizeMarks.has(r.code)).map((r) => r.code), now);
+    }
     return result;
   };
 
   for (const { group, csv } of firstPhase) {
-    const result = await runGroup(0, [...new Set(group.map((r) => r.productKey))], group.length, csv, false);
+    const result = await runStockGroup(0, group, csv);
     if (result?.hard === true) return result.failure;
     firstFailure ??= result?.failure ?? null;
   }
 
   // Druhá fáza — skrytie ostatných veľkostí, LEN produktom s úspešnou prvou fázou.
   for (const group of groupStateRowsByColumns(hidden.filter((r) => !failedProducts.has(r.productKey)))) {
-    const result = await runGroup(1, [...new Set(group.map((r) => r.productKey))], group.length, buildStatesCsv(group, stockColumn.column), false);
+    const result = await runStockGroup(1, group, buildStatesCsv(group, column));
     if (result?.hard === true) return result.failure;
     firstFailure ??= result?.failure ?? null;
   }
@@ -190,5 +228,16 @@ export async function runShoptetStateWriteback(
     firstFailure ??= result?.failure ?? null;
   }
 
-  return firstFailure ?? { status: "ok", productCount: productKeys.length, rowCount: deduped.length, customAvailabilityTextCodes: customTextCodes };
+  if (completedAfterSellOut.length > 0) {
+    log.info({ completedAfterSellOut }, "shoptet stavový zápis: Predaj skončil dokončený po doprodaní (predajňa už kusy nemá), karta zatvorená");
+  }
+  return (
+    firstFailure ?? {
+      status: "ok",
+      productCount: productKeys.length,
+      rowCount: deduped.length,
+      customAvailabilityTextCodes: customTextCodes,
+      ...(completedAfterSellOut.length > 0 ? { completedAfterSellOut } : {}),
+    }
+  );
 }

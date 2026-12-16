@@ -7,6 +7,7 @@ import { record } from "../modules/audit/service.js";
 import { supplierLinkUrlBody } from "../modules/orders/supplier-link-assignment.js";
 import { setPairingDecision } from "../modules/pairing-review/decisions.js";
 import { getPairingReviewItem, listPairingCandidatesForProduct, listPairingReview } from "../modules/pairing-review/queries.js";
+import { listSizeMarks, setSizeMark } from "../modules/pairing-review/size-marks.js";
 import { listPairingVariantLinks, setPairingVariantLink } from "../modules/pairing-review/variant-links.js";
 import { SearchClient } from "../modules/pairing-search/client.js";
 import { createLiveSupplierInfoFetcher } from "../modules/pairing-search/live-detail-info.js";
@@ -57,6 +58,10 @@ const pairingDecisionBody = z.discriminatedUnion("status", [
 ]);
 
 const setStateWritebackEnabledBody = z.object({ enabled: z.boolean() });
+
+// Ručná značka veľkosti: „Dodávateľ nemá" (`off`) / „Zrušiť značku" (`clear`).
+// `code` v TELE z rovnakého dôvodu ako `pairingVariantLinkBody` (lomka v kóde).
+const sizeMarkBody = z.object({ code: z.string().min(1).max(200), mark: z.enum(["off", "clear"]) });
 
 // Sklad dodávateľov: presný názov skladu zo Shoptetu, `null`/"" = zrušiť.
 const setSupplierWarehouseBody = z.object({ name: z.string().max(200).nullable() });
@@ -230,6 +235,35 @@ export function registerPairingReviewRoutes(app: Hono<AppBindings>, db: Database
     requireUser(db),
     zValidator("param", pairingReviewProductParam),
     async (c) => c.json({ variants: await listPairingVariantLinks(db, c.req.valid("param").productKey) }),
+  );
+
+  // Ručné značky veľkostí (rozhodnutie majiteľa 16. 12. 2026): zoznam veľkostí
+  // so značkou a kusmi po skladoch (čítanie pre každého prihláseného) a
+  // „Dodávateľ nemá" / „Zrušiť značku" (rovnaké oprávnenie ako rozhodnutie).
+  app.get(
+    "/api/pairing-review/:productKey/sizes",
+    requireUser(db),
+    zValidator("param", pairingReviewProductParam),
+    async (c) => c.json({ sizes: await listSizeMarks(db, c.req.valid("param").productKey) }),
+  );
+
+  app.post(
+    "/api/pairing-review/:productKey/size-mark",
+    requireSameOrigin(),
+    requireUser(db),
+    requireRole("admin", "manazer"),
+    zValidator("param", pairingReviewProductParam),
+    zValidator("json", sizeMarkBody),
+    async (c) => {
+      const { productKey } = c.req.valid("param");
+      const { code, mark } = c.req.valid("json");
+      const user = c.get("user");
+      const result = await setSizeMark(db, { productKey, code, mark, actorUserId: user.userId, now: new Date() });
+      if (result === "not_found") return c.json({ error: "Veľkosť sa nenašla u tohto produktu" }, 404);
+      if (result === "sale_ended") return c.json({ error: "Predaj tejto veľkosti skončil — značka sa jej nenastavuje" }, 400);
+      log.info({ actorUserId: user.userId, productKey, code, mark }, "ručná značka veľkosti (Párovanie)");
+      return c.json({ ok: true as const, code, mark });
+    },
   );
 
   // issue 399 — nastavenie/vymazanie PER-VEĽKOSŤ linku (SAMOSTATNÝ zápis,

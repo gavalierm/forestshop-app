@@ -138,7 +138,9 @@ function assertStockColumn(name: string, stockColumn: StateStockColumn): void {
 // Shoptetu, nikdy sa stĺpce neskladajú mimo tohto modulu.
 //
 // Obchod riadený zásobou (3. 12. 2026): zapisuje sa kanonický riadok „predáva
-// sa" (`availabilityWrite("selling")` — IBA zásoba 999999). Texty dostupnosti
+// sa" (`availabilityWrite("selling", stĺpec)` — IBA zásoba: 999999 pri jednom
+// sklade, 1000 v sklade dodávateľov pri viacerých; automatika po veľkostiach
+// v tom istom súbore zapisuje aj vypnutie 0, `restock/switch-off.ts`). Texty dostupnosti
 // sa NEZAPISUJÚ (rozhodnutie majiteľa 7. 12. 2026: prázdne pole = predvolený
 // text obchodu; starý výslovný text vyprázdni po tomto importe
 // `buildClearAvailabilityCsv`, `restock/run.ts`). `productVisibility` sa
@@ -205,6 +207,10 @@ export interface StateCsvRow {
   readonly variantVisibility?: "0" | "1";
   /** Len ukončený produkt, ktorý je dnes `visible`/`detailOnly`. */
   readonly productVisibility?: "detailOnly";
+  /** Riadok ručnej značky VEĽKOSTI („Dodávateľ nemá", `variant.manual_off_at`),
+   * nie rozhodnutia produktu — po úspechu sa označí značka, nie `pairing_decision`.
+   * Nejde do CSV. */
+  readonly sizeMark?: true;
 }
 
 const STATE_BASE_HEADER = ["code", "pairCode"] as const;

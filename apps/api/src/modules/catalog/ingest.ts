@@ -3,7 +3,7 @@ import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { catalogSnapshots, ingestIssues, products, variants } from "../../db/schema.js";
 import { log } from "../../logger.js";
-import { applyManualOff, findStockDrops } from "../restock/manual-off.js";
+import { applyManualOff, findStockChanges, manualOffWatch } from "../restock/manual-off.js";
 import { getSupplierWarehouseName } from "../shoptet-writeback/supplier-warehouse.js";
 import { decodeShoptetExport, parseDelimited } from "./csv.js";
 import { logFeedConflictsAfterImport } from "./feed-cross-check.js";
@@ -404,8 +404,10 @@ export async function ingestCatalog(
       // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: pokles zásoby z > 0
       // na 0 sa musí zmerať PRED prepisom variantov (`restock/manual-off.ts`).
       // `options.now` je okamih pred stiahnutím exportu — zápisy restocku
-      // potvrdené odvtedy export ešte nevidí a za pokles sa nerátajú.
-      const droppedCodes = await findStockDrops(tx, records, options.now);
+      // potvrdené odvtedy export ešte nevidí a za pokles sa nerátajú. Pri
+      // viacerých skladoch sa sleduje iba sklad dodávateľov (16. 12. 2026).
+      const stockWatch = manualOffWatch(stockWarehousesFromColumns(columns), supplierWarehouse, previous?.stockWarehouses ?? null);
+      const stockChanges = await findStockChanges(tx, records, options.now, stockWatch);
 
       for (const batch of chunk(records, INGEST_BATCH_SIZE)) {
         await upsertVariantBatch(tx, batch, snapshotId, options.now);
@@ -421,7 +423,7 @@ export async function ingestCatalog(
       // zrušenie značky pri návrate do predaja/ukončení a jednorazové východisko
       // pri prvom importe po nasadení — v tej istej transakcii, PO označení
       // chýbajúcich variantov (východisko ich vynecháva).
-      const manualOff = await applyManualOff(tx, droppedCodes, options.now);
+      const manualOff = await applyManualOff(tx, stockChanges, options.now, stockWatch);
 
       for (const batch of chunk(issues, INGEST_BATCH_SIZE)) {
         await tx

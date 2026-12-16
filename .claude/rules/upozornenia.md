@@ -461,3 +461,11 @@ paths:
   (`customAvailabilityTextCodes`); zlyhané vyprázdnenie starého textu
   Skladom / Momentálne vypredané pri restocku je len varovanie vo výsledku
   behu (`warnings`), tiež bez karty.
+
+- **Dva sklady (16. 12. 2026):** karta `velkost_vypnuta` vzniká aj pre produkt so
+  značkou „Dodávateľ nemá skladom“, keď dodávateľ znova má (dedupKey
+  `produkt-nema:<produkt>`); „✓ Vybavené“ (na karte „✓ Vybavené, zrušiť značku“)
+  rozhodnutie Párovania vráti. Pri veľkosti zruší `manual_off_at` aj
+  `manual_off_synced_at` (`clearSizeMark`, to isté ako „Zrušiť značku“ v Párovaní).
+  Nový typ `predaj_skoncil_kusy` (dedupKey `predaj-skoncil-kusy:<produkt>`) zakladá
+  stavový zápis a sám ho zatvorí po doprodaní.

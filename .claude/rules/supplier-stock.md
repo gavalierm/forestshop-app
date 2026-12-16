@@ -1092,3 +1092,15 @@ paths:
   restock fallback o 08:40, nie 04:50** — reťazený restock (`after-supplier-stock`) tak zapisuje
   do Shoptetu ~03:00, pred ranným blokom IP (04:05–08:15). Zmienky o 04:20/04:50 vyššie sú
   historické; aktuálne sloty drží `scheduler/jobs-morning-window.test.ts`.
+
+- **Dva sklady (model 16. 12. 2026): restock zapína AJ vypína.** Pri `stock:<sklad
+  dodávateľov>` zapne (1000) veľkosť, ktorú dodávateľ potvrdene má, a vypne (0,
+  `restock/switch-off.ts`) veľkosť so skladom dodávateľov > 0, ktorú dodávateľ
+  potvrdene nemá (≤ 48 h, strop 50 zvlášť, bez ukončených). Pri jednom sklade iba
+  zapína (0 by išla do predajne). Ručná značka (`manual_off_at`, tlačidlo
+  „Dodávateľ nemá“ alebo pokles 1000 → 0 v sklade dodávateľov, ktorý nespravila
+  appka) a rozhodnutie Párovania unavailable/discontinued (`noTerminalDecision`)
+  majú prednosť: automatika ich nemení a pri „má“ obnoví kartu `velkost_vypnuta`
+  (`raiseMarkedSupplierHasCards`, dedupKey `velkost-vypnuta:<kód>` alebo
+  `produkt-nema:<produkt>`). Pri dvoch skladoch `findStockChanges` sleduje iba
+  sklad dodávateľov; predaj a storno v predajni nie sú ručné vypnutie ani zapnutie.

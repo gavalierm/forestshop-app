@@ -4,13 +4,15 @@
 // e-shope produkt, ktorý majiteľ vedome vypol. Preto sa každá podmienka
 // kontroluje pozitívne (musí platiť), nikdy sa nič nepredpokladá.
 
-import { and, asc, desc, eq, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { pairingDecisions, pairingVariantLinks, products, productSupplierLinkOverrides, restockEvents, shopProductUrl, supplierStock, variants } from "../../db/schema.js";
 import { PREORDER_MARKERS } from "../catalog/availability.js";
 import { FEED_IN_STOCK } from "../catalog/feed-cross-check.js";
 import { effectiveSupplierLinkSql } from "../orders/effective-supplier-link.js";
 import { SALE_ENDED_MARKER } from "../shop-availability/states.js";
+import type { StateStockColumn } from "../shoptet-writeback/csv.js";
+import { supplierWarehouseOfColumn } from "../shoptet-writeback/supplier-warehouse.js";
 import {
   CONFIRMATION_MAX_AGE_HOURS,
   MAX_PER_RUN,
@@ -18,11 +20,9 @@ import {
 } from "./constants.js";
 
 /**
- * Prečo je variant kandidátom (issue 527) — priamo z `variants.state`, nikdy
- * z novej JS kontroly textu: `allRestockCandidates`'s `WHERE` garantuje, že
- * jediné dve cesty do výsledku sú `state='out_of_stock'` alebo
- * `state='sellable' AND isPreorderText`, takže `state` sám jednoznačne
- * určuje dôvod (viď `reason` v `select`e nižšie).
+ * Prečo je variant kandidátom (issue 527) — z tej istej SQL podmienky ako
+ * `WHERE` (`allRestockCandidates`): predobjednávka (`sellable` + text
+ * predobjednávky), inak vypnutá vetva (`switchOnBranch`).
  */
 export type RestockCandidateReason = "out_of_stock" | "preorder";
 
@@ -130,6 +130,55 @@ const feedNotInStock: SQL = or(isNull(shopProductUrl.availability), ne(shopProdu
 /** Vypredaná vetva výberu kandidátov: `out_of_stock` a feed nehlási „in stock". */
 export const soldOutRestockBranch: SQL = and(eq(variants.state, "out_of_stock"), feedNotInStock) as SQL;
 
+/** Kusy v sklade `warehouse` z posledného importu (chýbajúci údaj = 0). */
+export function warehouseStockSql(warehouse: string): SQL {
+  return sql`coalesce((${variants.stockByWarehouse} ->> ${warehouse})::integer, 0)`;
+}
+
+/**
+ * Vypnutá vetva pri e-shope s VIACERÝMI skladmi: sklad dodávateľov je vypínač
+ * (1000 má / 0 nemá), takže kandidátom na zapnutie je veľkosť s 0 v sklade
+ * dodávateľov bez ohľadu na kusy v predajni (súčet môže byť kladný aj
+ * záporný). Ukončená veľkosť (`discontinued`) nie. Feed (`feedNotInStock`)
+ * platí ako pri jednom sklade, keď je variant celkovo vypredaný.
+ */
+function supplierEmptyBranch(warehouse: string): SQL {
+  return and(
+    lte(warehouseStockSql(warehouse), 0),
+    ne(variants.state, "discontinued"),
+    or(ne(variants.state, "out_of_stock"), feedNotInStock),
+  ) as SQL;
+}
+
+/** Vetva „zapnúť" podľa tvaru e-shopu: jeden sklad `soldOutRestockBranch`, viac skladov `supplierEmptyBranch`. */
+export function switchOnBranch(column: StateStockColumn): SQL {
+  const warehouse = supplierWarehouseOfColumn(column);
+  return warehouse === null ? soldOutRestockBranch : supplierEmptyBranch(warehouse);
+}
+
+/**
+ * Ručná značka má prednosť pred automatikou (rozhodnutie majiteľa 16. 12. 2026):
+ * produkt s rozhodnutím Párovania „Dodávateľ nemá skladom" alebo „Predaj
+ * skončil" (`pairing_decision.status` unavailable/discontinued) automatika
+ * nezapína ani nevypína. Dotaz musí mať LEFT JOIN `pairing_decision`.
+ */
+const noTerminalDecision: SQL = or(isNull(pairingDecisions.status), notInArray(pairingDecisions.status, ["unavailable", "discontinued"])) as SQL;
+
+/**
+ * Varianty, ktoré automatika smie meniť (zapnúť aj vypnúť) — `restockEligible`
+ * bez podmienky dodávateľa. Dotaz musí mať LEFT JOIN `pairing_decision`.
+ */
+export const automationScope: SQL = and(
+  // `detailOnly`/`hidden`/… je vedomé „nepredávať" a nikdy sa neprebíja.
+  eq(variants.productVisibility, SELLABLE_VISIBILITY),
+  // Zapnúť niečo, čo Shoptet už nevidí, nedáva zmysel.
+  isNull(variants.missingSince),
+  // Ručne vypnutá veľkosť (`manual-off.ts`, tlačidlo „Dodávateľ nemá") sa automaticky nemení.
+  isNull(variants.manualOffAt),
+  noSaleEndedText,
+  noTerminalDecision,
+) as SQL;
+
 /**
  * Podmienky, ktoré musí spĺňať KAŽDÝ variant, ktorý restock smie zapnúť (obe
  * vetvy). JEDNA definícia pre výber kandidátov (`allRestockCandidates`) aj pre
@@ -138,16 +187,7 @@ export const soldOutRestockBranch: SQL = and(eq(variants.state, "out_of_stock"),
  * `allRestockCandidates` (`supplierStockOfVariant`).
  */
 export function restockEligible(now: Date): SQL {
-  return and(
-    // `detailOnly`/`hidden`/… je vedomé „nepredávať" a nikdy sa neprebíja.
-    eq(variants.productVisibility, SELLABLE_VISIBILITY),
-    // Zapnúť niečo, čo Shoptet už nevidí, nedáva zmysel.
-    isNull(variants.missingSince),
-    // Ručne vypnutá veľkosť (`manual-off.ts`) sa automaticky nezapne.
-    isNull(variants.manualOffAt),
-    noSaleEndedText,
-    supplierConfirmedAvailable(now),
-  ) as SQL;
+  return and(automationScope, supplierConfirmedAvailable(now)) as SQL;
 }
 
 /**
@@ -188,7 +228,9 @@ export function restockEligible(now: Date): SQL {
  * Každý `code` sa vráti najviac raz — Shoptet zruší CELÝ import pri
  * duplicitnom kóde a katalóg obsahuje produkty zdieľajúce kódy variantov.
  */
-async function allRestockCandidates(db: Database, now: Date): Promise<readonly RestockCandidate[]> {
+async function allRestockCandidates(db: Database, now: Date, column: StateStockColumn | null): Promise<readonly RestockCandidate[]> {
+  // Viac skladov bez známeho skladu dodávateľov: zápis by sa aj tak zastavil.
+  if (column === null) return [];
   // issue 565: efektívny odkaz má JEDINÚ definíciu na SQL strane —
   // `effectiveSupplierLinkSql` (`orders/effective-supplier-link.ts`), zhodnú s
   // `collectSupplierLinks` (`supplier-stock/links.ts`) aj `resolveEffectiveSupplierLink`.
@@ -213,6 +255,7 @@ async function allRestockCandidates(db: Database, now: Date): Promise<readonly R
     or(...PREORDER_MARKERS.map((marker) => sql`lower(${variants.availabilityText}) like ${`%${marker}%`}`)) ??
     sql`false`;
 
+  const preorderBranch = and(eq(variants.state, "sellable"), isPreorderText) as SQL;
   const rows = await db
     .select({
       variantCode: variants.code,
@@ -224,9 +267,9 @@ async function allRestockCandidates(db: Database, now: Date): Promise<readonly R
       supplierPrice: supplierStock.price,
       confirmedAt: supplierStock.confirmedAt,
       ourUrl: shopProductUrl.url,
-      // issue 527: jediné dve cesty cez WHERE nižšie sú `out_of_stock` alebo
-      // `sellable`+predobjednávkový text — `state` sám teda dôvod určuje.
-      reason: sql<RestockCandidateReason>`case when ${variants.state} = 'out_of_stock' then 'out_of_stock' else 'preorder' end`,
+      // issue 527: predobjednávka má prednosť — pri viacerých skladoch môže mať
+      // predobjednávkový variant aj 0 v sklade dodávateľov a text sa má vyprázdniť.
+      reason: sql<RestockCandidateReason>`case when ${preorderBranch} then 'preorder' else 'out_of_stock' end`,
     })
     .from(variants)
     .innerJoin(products, eq(variants.productKey, products.key))
@@ -267,7 +310,7 @@ async function allRestockCandidates(db: Database, now: Date): Promise<readonly R
         // (`soldOutRestockBranch`, issue 226) sa aplikuje IBA na vypredanú
         // vetvu — pre predobjednávku je feed „in stock" zhoda, nie rozpor (viď
         // `feedNotInStock` vyššie).
-        or(soldOutRestockBranch, and(eq(variants.state, "sellable"), isPreorderText)),
+        or(switchOnBranch(column), preorderBranch),
         restockEligible(now),
       ),
     )
@@ -289,9 +332,10 @@ async function allRestockCandidates(db: Database, now: Date): Promise<readonly R
 export async function selectRestockCandidates(
   db: Database,
   now: Date,
+  column: StateStockColumn | null,
   limit = MAX_PER_RUN,
 ): Promise<RestockCandidates> {
-  const unique = await allRestockCandidates(db, now);
+  const unique = await allRestockCandidates(db, now, column);
   return {
     picked: unique.slice(0, limit),
     overLimit: Math.max(0, unique.length - limit),
@@ -310,8 +354,9 @@ export async function listRestockWaiting(
   db: Database,
   now: Date,
   options: { readonly limit: number; readonly offset: number; readonly supplier?: string },
+  column: StateStockColumn | null,
 ): Promise<RestockWaitingPage> {
-  const unique = await allRestockCandidates(db, now);
+  const unique = await allRestockCandidates(db, now, column);
 
   const counts = new Map<string, number>();
   for (const row of unique) {

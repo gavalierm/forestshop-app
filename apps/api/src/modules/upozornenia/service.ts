@@ -1,6 +1,7 @@
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { upozornenie, variants } from "../../db/schema.js";
+import { revertPairingDecisionRow } from "../pairing-review/decisions.js";
 import type { UpozornenieSourceValue, UpozornenieTypeValue } from "./queries.js";
 
 // `Pick<Database, ...>` (rovnaký dôvod ako `audit/service.ts`'s
@@ -170,6 +171,50 @@ export interface ResolveInput {
 
 /** dedupKey karty `velkost_vypnuta` je `velkost-vypnuta:<kód variantu>` (`restock/manual-off.ts`). */
 export const VELKOST_VYPNUTA_DEDUP_PREFIX = "velkost-vypnuta:";
+/** dedupKey karty `velkost_vypnuta` pre PRODUKT so značkou „Dodávateľ nemá skladom",
+ * ktorý dodávateľ znova má (`restock/switch-off.ts`): `produkt-nema:<productKey>`. */
+export const PRODUKT_ZNACKA_DEDUP_PREFIX = "produkt-nema:";
+
+type MarkExecutor = Pick<Database, "select" | "update">;
+
+/**
+ * „Zrušiť značku" veľkosti (tlačidlo v Párovaní aj „✓ Vybavené" na karte
+ * `velkost_vypnuta`, rozhodnutie majiteľa 6. a 16. 12. 2026): zruší
+ * `variant.manual_off_at`, takže automatika veľkosť pri najbližšom behu znova
+ * riadi podľa dodávateľa. Variant zamkne (`FOR UPDATE`) — volajúci zamyká
+ * variant PRED kartou, v rovnakom poradí ako katalógový import.
+ */
+async function clearManualOffMark(tx: MarkExecutor, code: string): Promise<void> {
+  await tx.update(variants).set({ manualOffAt: null, manualOffSyncedAt: null }).where(eq(variants.code, code));
+}
+
+export type ClearSizeMarkResult = "ok" | "not_found";
+
+/**
+ * Tlačidlo „Zrušiť značku" veľkosti (`pairing-review/size-marks.ts`): tá istá
+ * cesta ako „✓ Vybavené" — zruší značku a zároveň vybaví otvorenú kartu
+ * `velkost-vypnuta:<kód>`, ak existuje. Variant sa zamyká pred kartou.
+ */
+export async function clearSizeMark(db: Database, input: { readonly code: string; readonly resolvedByUserId: string; readonly now: Date }): Promise<ClearSizeMarkResult> {
+  return db.transaction(async (tx) => {
+    const [variant] = await tx.select({ code: variants.code }).from(variants).where(eq(variants.code, input.code)).for("update");
+    if (variant === undefined) return "not_found";
+    const [card] = await tx
+      .select({ id: upozornenie.id, seenAt: upozornenie.seenAt })
+      .from(upozornenie)
+      .where(and(eq(upozornenie.dedupKey, `${VELKOST_VYPNUTA_DEDUP_PREFIX}${input.code}`), isNull(upozornenie.resolvedAt)))
+      .limit(1)
+      .for("update");
+    if (card !== undefined) {
+      await tx
+        .update(upozornenie)
+        .set({ resolvedAt: input.now, resolvedByUserId: input.resolvedByUserId, seenAt: card.seenAt ?? input.now })
+        .where(eq(upozornenie.id, card.id));
+    }
+    await clearManualOffMark(tx, input.code);
+    return "ok";
+  });
+}
 
 // Vyriešenie si "vidí" kartu zároveň (`seenAt`, ak ešte nebola) — obsluha,
 // ktorá klikla "Vybavené", kartu tým pádom videla, aj keby predtým bola ešte
@@ -197,6 +242,10 @@ export async function resolveUpozornenie(db: Database, input: ResolveInput): Pro
       card.type === "velkost_vypnuta" && card.dedupKey?.startsWith(VELKOST_VYPNUTA_DEDUP_PREFIX) === true
         ? card.dedupKey.slice(VELKOST_VYPNUTA_DEDUP_PREFIX.length)
         : null;
+    const productMarkKey =
+      card.type === "velkost_vypnuta" && card.dedupKey?.startsWith(PRODUKT_ZNACKA_DEDUP_PREFIX) === true
+        ? card.dedupKey.slice(PRODUKT_ZNACKA_DEDUP_PREFIX.length)
+        : null;
     if (manualOffCode !== null) {
       await tx.select({ code: variants.code }).from(variants).where(eq(variants.code, manualOffCode)).for("update");
     }
@@ -212,8 +261,13 @@ export async function resolveUpozornenie(db: Database, input: ResolveInput): Pro
       .set({ resolvedAt: input.now, resolvedByUserId: input.resolvedByUserId, seenAt: row.seenAt ?? input.now })
       .where(eq(upozornenie.id, input.id))
       .returning({ id: upozornenie.id });
-    if (manualOffCode !== null && row.resolvedAt === null) {
-      await tx.update(variants).set({ manualOffAt: null }).where(eq(variants.code, manualOffCode));
+    if (manualOffCode !== null && row.resolvedAt === null) await clearManualOffMark(tx, manualOffCode);
+    // Karta produktu so značkou „Dodávateľ nemá skladom", ktorý dodávateľ znova
+    // má: „✓ Vybavené" = „Zrušiť značku" produktu (vráti rozhodnutie Párovania,
+    // automatika ho potom riadi). Len rozhodnutie `unavailable` — iné (napr.
+    // medzičasom „Predaj skončil") ostáva.
+    if (productMarkKey !== null && row.resolvedAt === null) {
+      await revertPairingDecisionRow(tx, { productKey: productMarkKey, actorUserId: input.resolvedByUserId, now: input.now, onlyStatus: "unavailable" });
     }
     return result.length > 0;
   });

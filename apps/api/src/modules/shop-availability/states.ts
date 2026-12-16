@@ -18,7 +18,10 @@
 // Iný ručný text (napr. „Do 3 dní") nemení a ohlási ho.
 //
 // Tri stavy, ktoré appka zapisuje:
-//  - predáva sa: zásoba 999999, OBE polia dostupnosti prázdne;
+//  - predáva sa: OBE polia dostupnosti prázdne, zásoba 999999 pri jednom
+//    sklade (`stock`); pri viacerých skladoch 1000 v sklade dodávateľov
+//    (`stock:<sklad dodávateľov>` — vypínač „dodávateľ má", sklad predajne
+//    appka nikdy nezapisuje);
 //  - vypredané: zásoba 0, OBE polia prázdne (text prepne Shoptet sám podľa zásoby);
 //  - predaj skončil (rozhodnutie majiteľa 5. 12. 2026): zásoba 0,
 //    `availabilityOutOfStock` „Predaj skončil" (jediný zapisovaný text),
@@ -33,6 +36,8 @@
 // (oba texty „Predaj skončil", aj historické „Predaj výrobku skončil") sa pri
 // čítaní stále berie ako ukončený.
 
+import type { StateStockColumn } from "../shoptet-writeback/csv.js";
+
 export const AVAILABILITY_IN_STOCK = "Skladom";
 export const AVAILABILITY_OUT_OF_STOCK = "Momentálne vypredané";
 export const AVAILABILITY_SALE_ENDED = "Predaj skončil";
@@ -45,8 +50,12 @@ export const VALID_AVAILABILITY_NAMES: readonly AvailabilityName[] = [
   AVAILABILITY_SALE_ENDED,
 ];
 
-/** Zásoba produktu, ktorý sa predáva (obchod ju pri bežných objednávkach nikdy nevyčerpá). */
+/** Zásoba produktu, ktorý sa predáva, pri e-shope s JEDNÝM skladom (stĺpec
+ * `stock`; obchod ju pri bežných objednávkach nikdy nevyčerpá). */
 export const STOCK_IN_STOCK = 999_999;
+/** Sklad dodávateľov pri e-shope s viacerými skladmi je vypínač: 1000 =
+ * dodávateľ má, 0 = nemá (`stock:<sklad dodávateľov>`). */
+export const STOCK_SUPPLIER_HAS = 1_000;
 /** Zásoba vypredaného aj ukončeného produktu. */
 export const STOCK_OUT_OF_STOCK = 0;
 
@@ -134,9 +143,17 @@ const WRITES: Readonly<Record<ShopWriteState, AvailabilityWrite>> = {
   sale_ended: { stock: STOCK_OUT_OF_STOCK, availabilityOutOfStock: AVAILABILITY_SALE_ENDED },
 };
 
-/** Zásoba a jediný zapisovaný text dostupnosti pre zapisovaný stav. */
-export function availabilityWrite(state: ShopWriteState): AvailabilityWrite {
-  return WRITES[state];
+/**
+ * Zásoba a jediný zapisovaný text dostupnosti pre zapisovaný stav. Skladový
+ * stĺpec (`resolveStateStockColumn`) určuje hodnotu „predáva sa": `stock`
+ * (jeden sklad) 999999, `stock:<sklad dodávateľov>` (viac skladov) 1000.
+ */
+export function availabilityWrite(state: "sold_out" | "sale_ended"): AvailabilityWrite;
+export function availabilityWrite(state: ShopWriteState, stockColumn: StateStockColumn): AvailabilityWrite;
+export function availabilityWrite(state: ShopWriteState, stockColumn?: StateStockColumn): AvailabilityWrite {
+  if (state !== "selling") return WRITES[state];
+  if (stockColumn === undefined) throw new Error("availabilityWrite(\"selling\"): chýba skladový stĺpec — hodnota závisí od počtu skladov");
+  return stockColumn === "stock" ? WRITES.selling : { stock: STOCK_SUPPLIER_HAS };
 }
 
 /** Uložené texty dostupnosti variantu z posledného katalógového importu. */

@@ -1,42 +1,46 @@
 // Ručne vypnutá veľkosť (rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí): „Vypredané → Skladom" nezapne
 // veľkosť, ktorú vypol niekto iný než dodávateľ, a nahlási ju na Upozorneniach.
 //
-// Signál „kto vypol": katalógový import zistí, že variantu klesla zásoba z > 0
-// na <= 0 (nový stav `out_of_stock`). Ak dodávateľ v tom čase mal platné
-// potvrdenie dostupnosti `available` (≤ 48 h, tá istá podmienka ako výber
-// kandidátov — `supplierConfirmedAvailable`), vypnutie neprišlo od dodávateľa
-// → `variant.manual_off_at` + karta „posúď". Ak dodávateľ dostupnosť nemal
-// (alebo ju nevedel prečítať), je to vypnutie podľa dodávateľa a restock ho
-// zapne ako doteraz. Značka sa zruší (a karta sa sama zatvorí), keď variant
-// znova prejde do `sellable` alebo `discontinued` — ručne v Shoptete, restockom
-// alebo stavovým zápisom. Zruší ju aj „✓ Vybavené" na karte (rozhodnutie
-// majiteľa 6. 12. 2026, `upozornenia/service.ts`'s `resolveUpozornenie`):
-// veľkosť sa smie znova predávať a restock ju pri najbližšom behu zapne.
-// Znova sa neoznačí bez nového poklesu zásoby — v DB má zásobu 0, takže
-// `findStockDrops` ju nezachytí, a východisko je jednorazové.
+// Signál „kto vypol" (`StockWatch`):
+//  - JEDEN sklad: katalógový import zistí, že variantu klesla zásoba z > 0 na
+//    <= 0 (nový stav `out_of_stock`). Ak dodávateľ v tom čase mal platné
+//    potvrdenie `available` (≤ 48 h, `restockEligible`), vypnutie neprišlo od
+//    dodávateľa → `variant.manual_off_at` + karta „posúď".
+//  - VIAC skladov (rozhodnutie majiteľa 16. 12. 2026): sleduje sa IBA sklad
+//    dodávateľov (`stock_by_warehouse[sklad dodávateľov]`), pokles z > 0 na
+//    <= 0, ktorý nespravila appka. Sklad dodávateľov mení len automatika appky
+//    (1000 / 0) a človek, takže každý taký pokles je ručné vypnutie — značka
+//    vznikne aj bez potvrdenia dodávateľa, karta len pri potvrdenom „má"
+//    (inak ju ukáže automatika, keď dodávateľ znova hlási „má",
+//    `switch-off.ts`). Pokles skladu PREDAJNE (predaj, nároky) ani jeho
+//    zvýšenie (storno) nie je ručné vypnutie ani zapnutie.
 //
-// Neoznačuje sa nič, čo by restock aj tak nezapol: označujú sa len varianty
-// spĺňajúce `restockEligible` (`restock/queries.ts`, spoločné s výberom
-// kandidátov — produkt `visible`, nechýba z exportu, bez značky, žiadny text
-// „skon", dodávateľ potvrdene má). Navyše sa neoznačuje:
-//  - produkt s rozhodnutím Párovania „Nie je skladom" / „Už sa nebude
-//    predávať" (`pairing_decision.status` unavailable/discontinued) — pokles
-//    zásoby je vlastný zápis appky (`run-state-writeback.ts`), nie ručné
-//    vypnutie; restock taký variant smie zapnúť ako doteraz;
-//  - pokles, ktorý je len zápisom restocku, čo export ešte nevidel
-//    (`findStockDrops`).
+// Vlastný zápis appky sa za ručné vypnutie nepovažuje:
+//  - zápis restocku, ktorý export ešte nevidel (`restock_event.at` ≥ začiatok
+//    importu, `findStockChanges`);
+//  - zápis 0 appkou (automatika aj stavový zápis, `app_off_written_at`) po
+//    importe, ktorý naposledy nastavil hodnotu v DB (`last_seen_at`) — starší
+//    export ju mohol v DB vrátiť na kladnú;
+//  - produkt s rozhodnutím Párovania „Dodávateľ nemá skladom" / „Predaj
+//    skončil" (`automationScope`).
 //
-// Prechod sa meria na ZÁSOBE uloženej v DB pred zápisom nového importu, nie na
-// stave: prvý import po zmene odvodenia stavu (obchod riadený zásobou,
-// 3. 12. 2026) preklasifikuje tisíce variantov bez toho, aby sa v Shoptete
-// čokoľvek zmenilo — tie sa nesmú hromadne označiť. Veľkosti vypnuté PRED
-// nasadením (pokles zásoby už nikto nezachytí) rieši jednorazové východisko
-// `applyManualOffBaseline`.
+// Značka sa zruší (a karta sa sama zatvorí): pri jednom sklade, keď variant
+// znova prejde do `sellable`; pri viacerých, keď import ukáže ZVÝŠENIE skladu
+// dodávateľov (ručné zapnutie v Shoptete); vždy, keď variant prejde do
+// `discontinued` (predaj skončil). Značka z tlačidla, ktorú stavový zápis
+// ešte neposlal (`manual_off_synced_at`), ani značka, ktorej 0 appka
+// zapísala po začiatku importu, sa nezruší. Zruší ju aj „✓ Vybavené" na
+// karte a tlačidlo „Zrušiť značku" (rozhodnutie majiteľa 6. 12. 2026,
+// `upozornenia/service.ts`'s `clearManualOffMark`).
+//
+// Neoznačuje sa nič, čo automatika aj tak nemení (`automationScope`,
+// `restock/queries.ts`). Veľkosti vypnuté PRED nasadením (pokles zásoby už
+// nikto nezachytí) rieši jednorazové východisko `applyManualOffBaseline`.
 //
 // Beží VNÚTRI transakcie katalógového importu (`catalog/ingest.ts`), takže
 // značka aj karta vzniknú alebo zaniknú spolu s importom.
 
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, not, notExists, or, sql, type SQL } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import {
   pairingDecisions,
@@ -50,10 +54,39 @@ import {
   variants,
 } from "../../db/schema.js";
 import { getZonedDateParts } from "../../timezone.js";
-import { autoResolveByDedupKey, upsertUpozornenie, VELKOST_VYPNUTA_DEDUP_PREFIX } from "../upozornenia/service.js";
-import { restockEligible, soldOutRestockBranch, supplierStockOfVariant } from "./queries.js";
+import { autoResolveByDedupKey, PRODUKT_ZNACKA_DEDUP_PREFIX, upsertUpozornenie, VELKOST_VYPNUTA_DEDUP_PREFIX } from "../upozornenia/service.js";
+import { automationScope, restockEligible, soldOutRestockBranch, supplierStockOfVariant, switchOnBranch, warehouseStockSql } from "./queries.js";
 
 export type ManualOffExecutor = Pick<Database, "insert" | "select" | "update">;
+
+/**
+ * Čo katalógový import sleduje (`catalog/ingest.ts`):
+ *  - `total` — export s jedným stĺpcom `stock` (celková zásoba);
+ *  - `warehouse` — export so skladmi a nastaveným skladom dodávateľov, ktorý
+ *    export má; `baseline` = posledný prijatý export ho mal tiež (východisko
+ *    smie označovať — pri prechode na sklady je sklad dodávateľov nový);
+ *  - `none` — export so skladmi bez známeho skladu dodávateľov (nič sa
+ *    neoznačí ani nezruší okrem prechodu do `discontinued`).
+ */
+export type StockWatch =
+  | { readonly kind: "total" }
+  | { readonly kind: "warehouse"; readonly name: string; readonly baseline: boolean }
+  | { readonly kind: "none" };
+
+/**
+ * `StockWatch` importu so sklady `warehouses` (`null` = jediný `stock`), pri
+ * nastavenom sklade dodávateľov `supplierWarehouse` a skladoch posledného
+ * prijatého exportu `previousWarehouses`.
+ */
+export function manualOffWatch(
+  warehouses: readonly string[] | null,
+  supplierWarehouse: string | null,
+  previousWarehouses: readonly string[] | null,
+): StockWatch {
+  if (warehouses === null) return { kind: "total" };
+  if (supplierWarehouse === null || !warehouses.includes(supplierWarehouse)) return { kind: "none" };
+  return { kind: "warehouse", name: supplierWarehouse, baseline: previousWarehouses?.includes(supplierWarehouse) === true };
+}
 
 const BATCH_SIZE = 500;
 const BASELINE_ID = "default";
@@ -62,72 +95,116 @@ export function manualOffDedupKey(code: string): string {
   return `${VELKOST_VYPNUTA_DEDUP_PREFIX}${code}`;
 }
 
+/** Karta produktu so značkou „Dodávateľ nemá skladom", ktorý dodávateľ znova má (`switch-off.ts`). */
+export function productMarkDedupKey(productKey: string): string {
+  return `${PRODUKT_ZNACKA_DEDUP_PREFIX}${productKey}`;
+}
+
 function chunk<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
 }
 
-function formatLocalDateTime(instant: Date): string {
+export function formatLocalDateTime(instant: Date): string {
   const { year, month, day, hour, minute } = getZonedDateParts(instant);
   return `${String(day)}. ${String(month)}. ${String(year)} ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
+export interface StockChanges {
+  /** Pokles zásoby (jeden sklad) alebo skladu dodávateľov (viac skladov) z > 0 na <= 0. */
+  readonly dropped: readonly string[];
+  /** Zvýšenie skladu dodávateľov z <= 0 na > 0 pri veľkosti so značkou (len viac skladov). */
+  readonly raised: readonly string[];
+}
+
+interface ImportedVariant {
+  readonly code: string;
+  readonly state: string;
+  readonly stockByWarehouse: Readonly<Record<string, number>> | null;
+}
+
 /**
- * Volá sa PRED zápisom variantov nového importu: kódy, ktoré nový import
- * odvodil ako `out_of_stock` a v DB mali doteraz zásobu > 0 (a neboli
- * ukončené) — teda zásoba práve klesla na 0.
+ * Volá sa PRED zápisom variantov nového importu: kódy, ktorým nový import
+ * znížil sledovanú zásobu na <= 0 z > 0 v DB (a neboli ukončené), a pri
+ * viacerých skladoch kódy so značkou, ktorým zvýšil sklad dodávateľov.
  *
- * Vynechá kód, ktorému restock potvrdil zápis (`restock_event.at` = okamih
- * potvrdeného importu, `restock/run.ts`) v okamihu `importStartedAt` alebo
- * neskôr. Restock zapíše do DB zásobu 999999 hneď po potvrdení; export
- * stiahnutý pred týmto okamihom ešte nesie starú 0, takže „pokles" by bol
- * len rozdiel medzi zápisom restocku a starším exportom, nie ručné vypnutie.
- * `importStartedAt` je `now` katalógového importu — zachytí sa PRED
- * stiahnutím exportu (`ingestCatalog` volá `fetchExport` až potom), takže
- * stiahnutie nikdy nie je skôr: každý zápis potvrdený po stiahnutí je
- * vynechaný. Vynechá sa navyše len zápis potvrdený medzi začiatkom importu a
- * stiahnutím (sekundy) — ak by ho niekto v tých sekundách aj ručne vypol,
- * nezachytí sa (restock ho potom zapne znova a vypnutie sa zachytí pri
- * ďalšom poklese).
+ * Pokles vynechá, keď ho spravila appka:
+ *  - restock potvrdil zápis (`restock_event.at` = okamih potvrdeného importu,
+ *    `restock/run.ts`) v okamihu `importStartedAt` alebo neskôr — export
+ *    stiahnutý pred zápisom ešte nesie starú 0. `importStartedAt` je `now`
+ *    katalógového importu, zachytený PRED stiahnutím exportu;
+ *  - appka zapísala 0 (`app_off_written_at`) v okamihu posledného importu,
+ *    ktorý hodnotu v DB nastavil (`last_seen_at`), alebo neskôr — starší export
+ *    ju v DB vrátil na kladnú a tento import vidí len zápis appky.
+ * Zvýšenie vynechá, keď appka zapísala 0 v okamihu `importStartedAt` alebo
+ * neskôr (export môže byť starší než zápis).
  */
-export async function findStockDrops(
+export async function findStockChanges(
   tx: ManualOffExecutor,
-  records: readonly { readonly code: string; readonly state: string }[],
+  records: readonly ImportedVariant[],
   importStartedAt: Date,
-): Promise<readonly string[]> {
-  const candidates = records.filter((r) => r.state === "out_of_stock").map((r) => r.code);
+  watch: StockWatch,
+): Promise<StockChanges> {
+  if (watch.kind === "none") return { dropped: [], raised: [] };
   const restockedSinceDownload = tx
     .select({ one: sql`1` })
     .from(restockEvents)
     .where(and(eq(restockEvents.variantCode, variants.code), gte(restockEvents.at, importStartedAt)));
+  const notAppOffSinceLastImport = or(isNull(variants.appOffWrittenAt), sql`${variants.appOffWrittenAt} < ${variants.lastSeenAt}`) as SQL;
+
+  const supplierValue = (r: ImportedVariant): number | null => (watch.kind === "warehouse" ? (r.stockByWarehouse?.[watch.name] ?? null) : null);
+  const dropCandidates =
+    watch.kind === "total"
+      ? records.filter((r) => r.state === "out_of_stock").map((r) => r.code)
+      : records.filter((r) => r.state !== "discontinued" && (supplierValue(r) ?? 1) <= 0).map((r) => r.code);
+  const dbWasPositive =
+    watch.kind === "total"
+      ? gt(variants.stock, 0)
+      : and(sql`(${variants.stockByWarehouse} ->> ${watch.name}) is not null`, gt(warehouseStockSql(watch.name), 0));
+
   const dropped: string[] = [];
-  for (const batch of chunk(candidates, BATCH_SIZE)) {
+  for (const batch of chunk(dropCandidates, BATCH_SIZE)) {
     const rows = await tx
       .select({ code: variants.code })
       .from(variants)
-      .where(
-        and(
-          inArray(variants.code, batch),
-          gt(variants.stock, 0),
-          ne(variants.state, "discontinued"),
-          notExists(restockedSinceDownload),
-        ),
-      );
+      .where(and(inArray(variants.code, batch), dbWasPositive, ne(variants.state, "discontinued"), notExists(restockedSinceDownload), notAppOffSinceLastImport));
     dropped.push(...rows.map((r) => r.code));
   }
-  return dropped;
+
+  const raised: string[] = [];
+  if (watch.kind === "warehouse") {
+    const riseCandidates = records.filter((r) => (supplierValue(r) ?? 0) > 0).map((r) => r.code);
+    for (const batch of chunk(riseCandidates, BATCH_SIZE)) {
+      const rows = await tx
+        .select({ code: variants.code })
+        .from(variants)
+        .where(
+          and(
+            inArray(variants.code, batch),
+            isNotNull(variants.manualOffAt),
+            sql`(${variants.stockByWarehouse} ->> ${watch.name}) is not null`,
+            lte(warehouseStockSql(watch.name), 0),
+            or(isNull(variants.appOffWrittenAt), sql`${variants.appOffWrittenAt} < ${importStartedAt}`),
+          ),
+        );
+      raised.push(...rows.map((r) => r.code));
+    }
+  }
+  return { dropped, raised };
 }
 
 type MarkReason = "drop" | "baseline";
 
 /**
- * Označí veľkosti spĺňajúce `scope`, ktoré by restock v čase `now` smel zapnúť
- * (`restockEligible` — tá istá podmienka ako výber kandidátov), a založí/
- * obnoví im kartu. Navyše: bez rozhodnutia Párovania unavailable/discontinued
- * (pokles je vlastný zápis appky, restock ho smie zapnúť).
+ * Označí veľkosti spĺňajúce `scope`, ktoré automatika smie meniť, a založí/
+ * obnoví im kartu, keď ich dodávateľ potvrdene má (`restockEligible`).
+ * `requireSupplier` = označiť LEN tie s potvrdeným „má" (jeden sklad, kde sa
+ * ručné vypnutie od vypnutia podľa dodávateľa inak rozlíšiť nedá, a
+ * východisko). Značka z Shoptetu je v Shoptete už zapísaná
+ * (`manual_off_synced_at` = `now`).
  */
-async function markManualOff(tx: ManualOffExecutor, scope: SQL, now: Date, reason: MarkReason): Promise<string[]> {
+async function markManualOff(tx: ManualOffExecutor, scope: SQL, now: Date, reason: MarkReason, requireSupplier: boolean): Promise<string[]> {
   const rows = await tx
     .select({
       code: variants.code,
@@ -146,64 +223,63 @@ async function markManualOff(tx: ManualOffExecutor, scope: SQL, now: Date, reaso
     .innerJoin(supplierStock, supplierStockOfVariant)
     // Feed (`soldOutRestockBranch` východiska) — LEFT ako vo výbere kandidátov.
     .leftJoin(shopProductUrl, eq(shopProductUrl.code, variants.code))
-    .where(
-      and(
-        scope,
-        restockEligible(now),
-        or(isNull(pairingDecisions.status), notInArray(pairingDecisions.status, ["unavailable", "discontinued"])),
-      ),
-    )
+    .where(and(scope, restockEligible(now)))
     .orderBy(asc(variants.code), desc(supplierStock.confirmedAt));
 
   const seen = new Set<string>();
-  const unique = rows.filter((r) => {
+  const withCard = rows.filter((r) => {
     if (seen.has(r.code)) return false;
     seen.add(r.code);
     return true;
   });
-  const marked: string[] = [];
-  for (const batch of chunk(unique, BATCH_SIZE)) {
-    await tx
-      .update(variants)
-      .set({ manualOffAt: now })
-      .where(and(inArray(variants.code, batch.map((r) => r.code)), isNull(variants.manualOffAt)));
-
-    for (const row of batch) {
-      const confirmed = row.confirmedAt === null ? "" : ` (potvrdené ${formatLocalDateTime(row.confirmedAt)})`;
-      const what =
-        reason === "drop"
-          ? `Zásoba v Shoptete klesla na 0 (import katalógu ${formatLocalDateTime(now)})`
-          : `Veľkosť bola vypredaná (zásoba 0) už pri nasadení tejto kontroly (import katalógu ${formatLocalDateTime(now)})`;
-      await upsertUpozornenie(tx, {
-        type: "velkost_vypnuta",
-        source: "appka",
-        title: `Veľkosť ${row.code} vypnutá, hoci ju dodávateľ má — posúď`,
-        details: [
-          row.productName,
-          `${what}, ale dodávateľ ju v tom čase hlásil ako skladom: „${row.supplierAvailabilityText}"${confirmed}.`,
-          "Ak sa má predávať, klikni Vybavené – Vypredané → Skladom ju pri najbližšom behu zapne (alebo ju zapni v Shoptete, karta sa potom sama zatvorí). Ak má ostať vypnutá, kartu nechaj otvorenú.",
-        ].join("\n"),
-        link: row.supplierLink,
-        dedupKey: manualOffDedupKey(row.code),
-        now,
-      });
-      marked.push(row.code);
-    }
+  const marked: string[] = withCard.map((r) => r.code);
+  if (!requireSupplier) {
+    const scoped = await tx
+      .select({ code: variants.code })
+      .from(variants)
+      .leftJoin(pairingDecisions, eq(pairingDecisions.productKey, variants.productKey))
+      .where(and(scope, automationScope));
+    marked.push(...scoped.map((r) => r.code).filter((code) => !seen.has(code)));
+  }
+  for (const batch of chunk(marked, BATCH_SIZE)) {
+    await tx.update(variants).set({ manualOffAt: now, manualOffSyncedAt: now }).where(and(inArray(variants.code, batch), isNull(variants.manualOffAt)));
+  }
+  for (const row of withCard) {
+    const confirmed = row.confirmedAt === null ? "" : ` (potvrdené ${formatLocalDateTime(row.confirmedAt)})`;
+    const what =
+      reason === "drop"
+        ? `Zásoba v Shoptete klesla na 0 (import katalógu ${formatLocalDateTime(now)})`
+        : `Veľkosť bola vypredaná (zásoba 0) už pri nasadení tejto kontroly (import katalógu ${formatLocalDateTime(now)})`;
+    await upsertUpozornenie(tx, {
+      type: "velkost_vypnuta",
+      source: "appka",
+      title: `Veľkosť ${row.code} vypnutá, hoci ju dodávateľ má — posúď`,
+      details: [
+        row.productName,
+        `${what}, ale dodávateľ ju v tom čase hlásil ako skladom: „${row.supplierAvailabilityText}"${confirmed}.`,
+        "Ak sa má predávať, klikni Vybavené – automatika ju pri najbližšom behu zapne (alebo ju zapni v Shoptete, karta sa potom sama zatvorí). Ak má ostať vypnutá, kartu nechaj otvorenú.",
+      ].join("\n"),
+      link: row.supplierLink,
+      dedupKey: manualOffDedupKey(row.code),
+      now,
+    });
   }
   return marked;
 }
 
 /**
  * Volá sa PO zápise variantov a označení chýbajúcich, v tej istej transakcii:
- * označí ručne vypnuté veľkosti z `droppedCodes` a založí/obnoví im kartu;
+ * označí ručne vypnuté veľkosti z `changes.dropped` a založí/obnoví im kartu;
  * pri prvom importe po nasadení spraví jednorazové východisko
- * (`applyManualOffBaseline`); zruší značku variantom, ktoré sú znova
- * `sellable` alebo už `discontinued`, a ich karty zatvorí.
+ * (`applyManualOffBaseline`); zruší značku variantom, ktoré sa znova
+ * predávajú (jeden sklad: `sellable`; viac skladov: `changes.raised`) alebo
+ * sú už `discontinued`, a ich karty zatvorí.
  */
 export async function applyManualOff(
   tx: ManualOffExecutor,
-  droppedCodes: readonly string[],
+  changes: StockChanges,
   now: Date,
+  watch: StockWatch,
 ): Promise<{ readonly marked: readonly string[]; readonly baseline: readonly string[] | null; readonly cleared: readonly string[] }> {
   const marked: string[] = [];
   // Pokles zásoby NEVYŽADUJE feed (`feedNotInStock`): feed pre porovnávače sa
@@ -211,15 +287,22 @@ export async function applyManualOff(
   // by sa skutočné ručné vypnutie nezachytilo a po obnove feedu by ho restock
   // zapol. Značka bez feedu je bezpečná: označený variant restock nezapne v
   // žiadnom prípade.
-  for (const batch of chunk(droppedCodes, BATCH_SIZE)) {
-    marked.push(...(await markManualOff(tx, inArray(variants.code, batch), now, "drop")));
+  for (const batch of chunk(changes.dropped, BATCH_SIZE)) {
+    marked.push(...(await markManualOff(tx, inArray(variants.code, batch), now, "drop", watch.kind !== "warehouse")));
   }
-  const baseline = await applyManualOffBaseline(tx, now);
+  const baseline = await applyManualOffBaseline(tx, now, watch);
 
+  const backOnSale =
+    watch.kind === "total" ? eq(variants.state, "sellable") : watch.kind === "warehouse" && changes.raised.length > 0 ? inArray(variants.code, [...changes.raised]) : sql`false`;
   const clearedRows = await tx
     .update(variants)
-    .set({ manualOffAt: null })
-    .where(and(isNotNull(variants.manualOffAt), inArray(variants.state, ["sellable", "discontinued"])))
+    .set({ manualOffAt: null, manualOffSyncedAt: null })
+    .where(
+      and(
+        isNotNull(variants.manualOffAt),
+        or(eq(variants.state, "discontinued"), and(backOnSale, markWrittenBeforeImport(now))),
+      ),
+    )
     .returning({ code: variants.code });
   const cleared = clearedRows.map((r) => r.code);
   for (const code of cleared) await autoResolveByDedupKey(tx, manualOffDedupKey(code), now);
@@ -228,25 +311,44 @@ export async function applyManualOff(
 }
 
 /**
+ * Značka, ktorej 0 už je v Shoptete a ktorú tento import mohol vidieť: značka z
+ * tlačidla zapísaná stavovým zápisom (`manual_off_synced_at` ≥ `manual_off_at`)
+ * a appka nezapísala 0 po začiatku importu (export môže byť starší než zápis).
+ * Inak by import zrušil značku, ktorú Shoptet ešte nemá.
+ */
+function markWrittenBeforeImport(importStartedAt: Date): SQL {
+  return and(
+    isNotNull(variants.manualOffSyncedAt),
+    not(sql`${variants.manualOffSyncedAt} < ${variants.manualOffAt}`),
+    or(isNull(variants.appOffWrittenAt), sql`${variants.appOffWrittenAt} < ${importStartedAt}`),
+  ) as SQL;
+}
+
+/**
  * Jednorazové východisko pri nasadení: veľkosti vypnuté PRED nasadením značky
  * nemajú pokles zásoby, ktorý by import zachytil, a restock by ich po zapnutí
  * zapol. PRVÝ prijatý katalógový import po nasadení (riadok
  * `restock_manual_off_baseline` ešte neexistuje) preto označí každý variant,
- * ktorý by restock v tej chvíli zapol vo vypredanej vetve — `out_of_stock`
- * (už podľa nového odvodenia zo zásoby — volá sa PO zápise variantov), feed
- * nehlási „in stock" (`soldOutRestockBranch`) a `restockEligible` — rovnaká
- * cesta, podmienky aj dedupKey ako bežná značka. Spúšťa sa najviac raz, takže
- * veľkosť, ktorej značku operátor zrušil „✓ Vybavené", už znova neoznačí.
- * Okamih určuje riadok v DB (vložený v tej istej transakcii), nie čas: rollback
- * importu vráti aj riadok, takže východisko sa spraví presne raz, nad
- * prijatým importom.
+ * ktorý by restock v tej chvíli zapol vo vypnutej vetve — pri jednom sklade
+ * `out_of_stock` a feed nehlási „in stock" (`soldOutRestockBranch`), pri
+ * viacerých 0 v sklade dodávateľov (`switchOnBranch`) — a `restockEligible`.
+ * Rovnaká cesta, podmienky aj dedupKey ako bežná značka. Pri viacerých
+ * skladoch len vtedy, keď sklad dodávateľov mal už predchádzajúci prijatý
+ * export (pri prechode na sklady je nový a prázdny — označil by všetko); bez
+ * známeho skladu dodávateľov sa neoznačí nič. Spúšťa sa najviac raz, takže
+ * veľkosť, ktorej značku operátor zrušil, už znova neoznačí. Okamih určuje
+ * riadok v DB (vložený v tej istej transakcii), nie čas: rollback importu
+ * vráti aj riadok, takže východisko sa spraví presne raz, nad prijatým
+ * importom.
  */
-async function applyManualOffBaseline(tx: ManualOffExecutor, now: Date): Promise<readonly string[] | null> {
+async function applyManualOffBaseline(tx: ManualOffExecutor, now: Date, watch: StockWatch): Promise<readonly string[] | null> {
   const inserted = await tx
     .insert(restockManualOffBaseline)
     .values({ id: BASELINE_ID, doneAt: now })
     .onConflictDoNothing()
     .returning({ id: restockManualOffBaseline.id });
   if (inserted.length === 0) return null;
-  return markManualOff(tx, soldOutRestockBranch, now, "baseline");
+  if (watch.kind === "total") return markManualOff(tx, soldOutRestockBranch, now, "baseline", true);
+  if (watch.kind === "warehouse" && watch.baseline) return markManualOff(tx, switchOnBranch(`stock:${watch.name}`), now, "baseline", true);
+  return [];
 }

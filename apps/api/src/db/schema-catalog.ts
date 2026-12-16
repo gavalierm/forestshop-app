@@ -181,6 +181,15 @@ export const variants = pgTable(
     // (predaj skončil), a keď operátor kartu označí „✓ Vybavené"
     // (`resolveUpozornenie` — veľkosť sa smie znova predávať).
     manualOffAt: timestamp("manual_off_at", { withTimezone: true }),
+    // Kedy sa značka zapísala do Shoptetu (0 v sklade dodávateľov). Značka z
+    // tlačidla „Dodávateľ nemá" (Párovanie) má `null`, kým ju stavový zápis
+    // nepošle (`shoptet-writeback/select-states.ts`); značka z poklesu v
+    // Shoptete je v Shoptete už zapísaná (= `manual_off_at`).
+    manualOffSyncedAt: timestamp("manual_off_synced_at", { withTimezone: true }),
+    // Kedy appka naposledy zapísala 0 do skladu dodávateľov (automatika alebo
+    // stavový zápis). Katalógový import podľa neho nezamení vlastný zápis appky
+    // za ručné vypnutie či zapnutie v Shoptete (`restock/manual-off.ts`).
+    appOffWrittenAt: timestamp("app_off_written_at", { withTimezone: true }),
   },
   (t) => [
     index("variant_product_idx").on(t.productKey),

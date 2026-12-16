@@ -536,10 +536,20 @@ paths:
   (pri každom behu); ak čaká aspoň jedno rozhodnutie, beh vráti `stopped` a
   `shoptetWritebackJob` vyhodí (`job_run` = failure) — bez čakajúcich
   rozhodnutí je to `nothing_changed`, aby Plánovač nehlásil chybu každú hodinu.
-  Restock (`restock/run.ts`, zásoba 999999) berie stĺpec z toho istého
+  Restock (`restock/run.ts`, „predáva sa“ = 1000 pri `stock:<sklad>`, 999999 pri `stock`, `availabilityWrite("selling", stĺpec)`) berie stĺpec z toho istého
   `resolveStateStockColumn` (`buildRestockCsv(rows, stockColumn)`); pri `ok: false`
   nenahrá nič a vráti `stopped` s dôvodom, `runObservedRestock` (`scheduler/jobs.ts`)
   beh vyhodí (`job_run` = failure). Kartu `sklad_dodavatelov` zakladá iba stavový
   zápis. Linkový import skladový stĺpec nemá — `csv.ts` to overí pri
   načítaní modulu (`assertNoStockColumn`). Nový zápis do Shoptetu so zásobou
   musí ísť cez `resolveStateStockColumn`, nikdy s pevným `stock`.
+- **Dva sklady, model 16. 12. 2026:** predajňa (predvolený sklad) = skutočné kusy,
+  appka do nej nikdy nepíše; sklad dodávateľov = vypínač 1000/0. Po každom
+  úspešnom importe so zásobou `recordWrittenStock` (`supplier-warehouse.ts`)
+  uloží `stock_by_warehouse[sklad]` a `variant.stock` = súčet (pri jednom sklade
+  `stock`); zápis 0 nastaví `app_off_written_at` (import ho nevezme ako ručné
+  vypnutie). Stavový zápis posiela aj ručné značky veľkostí (`manual_off_at`
+  novšie než `manual_off_synced_at`, riadok `sizeMark`, neoznačuje rozhodnutie)
+  a „Predaj skončil“ pri kusoch v predajni zapíše iba 0 u dodávateľov, rozhodnutie
+  nechá čakať a založí kartu `predaj_skoncil_kusy`; po doprodaní ho dokončí a
+  kartu zatvorí (`sale-ended-shop-stock.ts`, `completedAfterSellOut`).

@@ -1,4 +1,7 @@
-// Beh automatizácie "Vypredané → Skladom" (issue 213).
+// Beh automatizácie "Vypredané → Skladom" (issue 213). Od 16. 12. 2026 je to
+// automatika po veľkostiach: pri viacerých skladoch zapína (1000) aj vypína
+// (0) sklad dodávateľov podľa webu dodávateľa (`switch-off.ts`); pri jednom
+// sklade iba zapína (999999).
 //
 // Toto je jediná automatizácia v appke, ktorá sama od seba ZAPISUJE do
 // e-shopu. Preto: vlastný Štart/Stop prepínač, strop na počet prepnutí,
@@ -12,7 +15,7 @@ import { PREORDER_MARKERS } from "../catalog/availability.js";
 import type { ShoptetImportConfig } from "../shoptet-writeback/config.js";
 import { buildClearAvailabilityCsv, buildRestockCsv } from "../shoptet-writeback/csv.js";
 import { runShoptetImportIsolated } from "../shoptet-writeback/playwright-import.js";
-import { resolveStateStockColumn } from "../shoptet-writeback/supplier-warehouse.js";
+import { recordWrittenStock, resolveStateStockColumn } from "../shoptet-writeback/supplier-warehouse.js";
 import {
   AVAILABILITY_FIELDS,
   availabilityTextCleanup,
@@ -26,6 +29,7 @@ import {
   RESTOCK_SETTINGS_ID,
 } from "./constants.js";
 import { selectRestockCandidates, type RestockCandidate } from "./queries.js";
+import { raiseMarkedSupplierHasCards, selectSwitchOffCandidates } from "./switch-off.js";
 
 export type RestockRunResult =
   | { readonly status: "nothing_to_do"; readonly overLimit: 0 }
@@ -34,6 +38,9 @@ export type RestockRunResult =
       readonly switched: number;
       readonly overLimit: number;
       readonly codes: readonly string[];
+      /** Vypnuté veľkosti (0 v sklade dodávateľov, len pri viacerých skladoch). */
+      readonly switchedOff: number;
+      readonly offCodes: readonly string[];
       /** Zapnuté veľkosti s iným ručným textom dostupnosti — appka ho nemení,
        * iba ohlási (rozhodnutie majiteľa 7. 12. 2026). */
       readonly customAvailabilityTextCodes: readonly string[];
@@ -80,38 +87,56 @@ export async function runRestockLocked(options: RunRestockOptions): Promise<Rest
   const importToShoptet = options.importToShoptet ?? runShoptetImportIsolated;
   const limit = options.limit ?? MAX_PER_RUN;
 
-  const { picked, overLimit } = await selectRestockCandidates(db, now, limit);
-  if (picked.length === 0) return { status: "nothing_to_do", overLimit: 0 };
-
   // Dva sklady: zásoba ide do toho istého stĺpca ako pri stavovom zápise —
   // `stock` pri jednom sklade, `stock:<sklad dodávateľov>` pri viacerých (starý
   // `stock` by Shoptet zapísal do predvoleného skladu = predajne). Keď sklad
-  // nie je istý, nenahrá sa nič a beh vráti dôvod.
+  // nie je istý, nenahrá sa nič a beh vráti dôvod (ak by bolo čo zapnúť podľa
+  // jedného skladu, ako doteraz).
   const stockColumn = await resolveStateStockColumn(db, now);
+  const column = stockColumn.ok ? stockColumn.column : "stock";
+
+  // Ručná značka má prednosť: veľkosti a produkty so značkou, ktoré dodávateľ
+  // znova má, automatika nezapne a ukáže ich v Upozorneniach.
+  const markCards = await raiseMarkedSupplierHasCards(db, now);
+  if (markCards.sizes.length > 0 || markCards.products.length > 0) {
+    log.info({ sizes: markCards.sizes, products: markCards.products }, "automatika: dodávateľ má veľkosti s ručnou značkou — nezapína ich, karta v Upozorneniach");
+  }
+
+  const { picked, overLimit } = await selectRestockCandidates(db, now, column, limit);
+  const onCodes = new Set(picked.map((candidate) => candidate.variantCode));
+  const off = stockColumn.ok ? await selectSwitchOffCandidates(db, now, stockColumn.column, limit) : { picked: [], overLimit: 0 };
+  const offPicked = off.picked.filter((candidate) => !onCodes.has(candidate.variantCode));
+  if (picked.length === 0 && offPicked.length === 0) return { status: "nothing_to_do", overLimit: 0 };
   if (!stockColumn.ok) return { status: "stopped", reason: stockColumn.reason };
 
   // Kanonický riadok „predáva sa" (`shop-availability/states.ts`): IBA zásoba
-  // 999999. Obchod je od 3. 12. 2026 riadený zásobou — bez zásoby > 0 sa
+  // (999999 pri jednom sklade, 1000 v sklade dodávateľov pri viacerých) a pri
+  // vypínaní 0. Obchod je od 3. 12. 2026 riadený zásobou — bez zásoby > 0 sa
   // produkt kúpiť nedá, takže pravidlo issue 219 („zásoba sa nezapisuje") je
   // historické. Texty dostupnosti sa nezapisujú (rozhodnutie majiteľa
   // 7. 12. 2026: prázdne pole = predvolený text obchodu); starý výslovný
   // „Skladom" / „Momentálne vypredané" a pri predobjednávkovej vetve text
   // predobjednávky vyprázdni `clearLegacyAvailabilityTexts` až po potvrdenom
   // zápise. Nič iné sa nezapisuje.
-  const selling = availabilityWrite("selling");
+  const selling = availabilityWrite("selling", stockColumn.column);
+  const soldOut = availabilityWrite("sold_out");
   const csv = buildRestockCsv(
-    picked.map((candidate) => ({ code: candidate.variantCode, pairCode: candidate.pairCode ?? "", stock: selling.stock })),
+    [
+      ...picked.map((candidate) => ({ code: candidate.variantCode, pairCode: candidate.pairCode ?? "", stock: selling.stock })),
+      ...offPicked.map((candidate) => ({ code: candidate.variantCode, pairCode: candidate.pairCode ?? "", stock: soldOut.stock })),
+    ],
     stockColumn.column,
   );
 
-  const outcome = await importToShoptet({ config, csv, expectedRows: picked.length, applyEmptyValues: false });
+  const attempted = picked.length + offPicked.length;
+  const outcome = await importToShoptet({ config, csv, expectedRows: attempted, applyEmptyValues: false });
   if (!outcome.ok) {
     // Nezapisuje sa ŽIADNY záznam o prepnutí — import je všetko-alebo-nič,
     // takže tvrdiť, že sa niečo preplo, by bola lož. Kandidáti ostávajú
     // kandidátmi a ďalší beh to skúsi znova.
     return {
       status: "failed",
-      attempted: picked.length,
+      attempted,
       overLimit,
       errorDetail: outcome.errorDetail ?? "Import do Shoptetu zlyhal bez bližšieho popisu.",
     };
@@ -120,27 +145,31 @@ export async function runRestockLocked(options: RunRestockOptions): Promise<Rest
   // Okamih POTVRDENÉHO zápisu (nie `now` začiatku behu — medzi ním a
   // potvrdením je výber, prihlásenie a import do Shoptetu, pri reťazenom behu
   // aj čakanie). Katalógový import podľa neho rozozná, či jeho export zápis už
-  // vidí (`findStockDrops` v `restock/manual-off.ts`), preto skutočný čas.
+  // vidí (`findStockChanges` v `restock/manual-off.ts`), preto skutočný čas.
   const writtenAt = new Date();
   await db.transaction(async (tx) => {
-    await recordEvents(tx, writtenAt, picked);
+    if (picked.length > 0) await recordEvents(tx, writtenAt, picked);
     // Zásoba zapísaná do Shoptetu aj v našej DB (`state` ostáva na katalógovom
-    // importe): keď niekto veľkosť hneď po prepnutí ručne vypne (zásoba 0),
-    // ďalší import uvidí POKLES zásoby a označí ju ako ručne vypnutú
-    // (`restock/manual-off.ts`) — bez toho by v DB ostala stará nula a pokles
-    // by sa nezachytil, takže by ju restock znova zapol. V jednej transakcii so
-    // záznamom prepnutia: import, ktorý vidí 999999, vidí aj `restock_event`.
-    await tx
-      .update(variants)
-      .set({ stock: selling.stock })
-      .where(inArray(variants.code, picked.map((candidate) => candidate.variantCode)));
+    // importe; `recordWrittenStock` — pri viacerých skladoch sklad dodávateľov a
+    // súčet): keď niekto veľkosť hneď po prepnutí ručne vypne, ďalší import
+    // uvidí POKLES a označí ju ako ručne vypnutú (`restock/manual-off.ts`) — bez
+    // toho by v DB ostala stará nula a pokles by sa nezachytil, takže by ju
+    // restock znova zapol. Vypnutie (0) si variant pamätá, aby ho import
+    // nezamenil za ručné vypnutie. V jednej transakcii so záznamom prepnutia.
+    await recordWrittenStock(tx, picked.map((candidate) => candidate.variantCode), selling.stock, stockColumn.column, writtenAt);
+    await recordWrittenStock(tx, offPicked.map((candidate) => candidate.variantCode), soldOut.stock, stockColumn.column, writtenAt);
   });
+  if (offPicked.length > 0) {
+    log.info({ offCodes: offPicked.map((candidate) => candidate.variantCode), overLimit: off.overLimit }, "automatika: dodávateľ veľkosti nemá — 0 v sklade dodávateľov");
+  }
   const { customAvailabilityTextCodes, warnings } = await clearLegacyAvailabilityTexts(db, config, importToShoptet, picked);
   return {
     status: "ok",
     switched: picked.length,
     overLimit,
     codes: picked.map((candidate) => candidate.variantCode),
+    switchedOff: offPicked.length,
+    offCodes: offPicked.map((candidate) => candidate.variantCode),
     customAvailabilityTextCodes,
     warnings,
   };
@@ -177,6 +206,7 @@ async function clearLegacyAvailabilityTexts(
   picked: readonly RestockCandidate[],
 ): Promise<{ readonly customAvailabilityTextCodes: readonly string[]; readonly warnings: readonly string[] }> {
   const codes = picked.map((candidate) => candidate.variantCode);
+  if (codes.length === 0) return { customAvailabilityTextCodes: [], warnings: [] };
   const stored = await db
     .select({ code: variants.code, availabilityInStockText: variants.availabilityInStockText, availabilityOutOfStockText: variants.availabilityOutOfStockText })
     .from(variants)

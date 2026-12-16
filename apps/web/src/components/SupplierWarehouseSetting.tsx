@@ -11,7 +11,7 @@ import {
 const CAN_EDIT_ROLES: ReadonlySet<Me["role"]> = new Set(["admin", "manazer"]);
 
 // Sklad dodávateľov pri e-shope s viacerými skladmi: stavy z Párovania
-// („Dodávateľ nemá skladom"/„Už sa nebude predávať") zapisujú do Shoptetu zásobu 0 —
+// („Dodávateľ nemá skladom"/„Predaj skončil") zapisujú do Shoptetu zásobu 0 —
 // pri dvoch skladoch LEN do tohto skladu, nikdy do predajne. Bez nastavenia sa
 // pri viacerých skladoch nezapíše nič (karta v Upozorneniach).
 export function SupplierWarehouseSetting({
@@ -88,7 +88,7 @@ export function SupplierWarehouseSetting({
         <strong>Sklad dodávateľov</strong>
       </p>
       <p>
-        Keď má e-shop v Shoptete viac skladov, stavy „Dodávateľ nemá skladom“/„Už sa nebude predávať“ zapisujú zásobu 0
+        Keď má e-shop v Shoptete viac skladov, stavy „Dodávateľ nemá skladom“/„Predaj skončil“ zapisujú zásobu 0
         len do skladu dodávateľov, nikdy do predajne. Bez nastaveného skladu sa vtedy do Shoptetu nezapíše nič.
       </p>
       {setting !== null && <p data-testid="supplier-warehouse-export">{shapeText}</p>}

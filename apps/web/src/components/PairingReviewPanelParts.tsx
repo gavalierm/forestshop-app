@@ -31,7 +31,7 @@ export function TerminalButtons({
           submit({ status: "unavailable" });
         }}
         data-testid={`pairing-review-unavailable-${productKey}`}
-        title="zásoba 0 neukončeným veľkostiam (pri viacerých skladoch iba v sklade dodávateľov), text dostupnosti podľa nastavenia obchodu (výslovný Skladom / Momentálne vypredané sa vyprázdni, iný ručný text ostane) — dočasne, ostáva na re-kontrolu"
+        title="Ručná značka: zásoba 0 neukončeným veľkostiam (pri viacerých skladoch iba v sklade dodávateľov, predajňa sa nemení). Automatika produkt nezapne, ani keď dodávateľ znova má — vtedy to ukáže v Upozorneniach. Zrušíš ju tlačidlom Zrušiť značku."
       >
         📦 Dodávateľ nemá skladom
       </button>
@@ -43,9 +43,9 @@ export function TerminalButtons({
           submit({ status: "discontinued" });
         }}
         data-testid={`pairing-review-discontinued-${productKey}`}
-        title="Predaj skončil, viditeľná ostane len jedna veľkosť (tá viditeľná dnes); viditeľný produkt prejde na detailOnly (link ostane pre Google), skrytý alebo blokovaný ostane skrytý"
+        title="Predaj skončil, viditeľná ostane len jedna veľkosť (tá viditeľná dnes); viditeľný produkt prejde na detailOnly (link ostane pre Google), skrytý alebo blokovaný ostane skrytý. Keď má predajňa ešte kusy, zapíše sa iba 0 u dodávateľov a dokončí sa po doprodaní."
       >
-        🚫 Už sa nebude predávať
+        🚫 Predaj skončil
       </button>
     </>
   );

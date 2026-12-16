@@ -7,6 +7,7 @@ import { record } from "../modules/audit/service.js";
 import { findFeedStateConflicts } from "../modules/catalog/feed-cross-check.js";
 import { MAX_PER_RUN, RESTOCK_JOB_NAME, RESTOCK_RUN_LOCK_KEY } from "../modules/restock/constants.js";
 import { listRestockEvents, listRestockWaiting, selectRestockCandidates } from "../modules/restock/queries.js";
+import { currentStockColumn } from "../modules/shoptet-writeback/supplier-warehouse.js";
 import type { RestockRunResult, RunRestockOptions } from "../modules/restock/run.js";
 import { isRestockEnabled, runRestockLocked, setRestockEnabled } from "../modules/restock/run.js";
 import { runObservedRestock } from "../modules/scheduler/jobs.js";
@@ -45,10 +46,11 @@ export function registerRestockRoutes(app: Hono<AppBindings>, db: Database, deps
   const { observe, ...runDeps } = deps;
   app.get("/api/restock", requireUser(db), async (c) => {
     const now = new Date();
+    const column = await currentStockColumn(db);
     const [enabled, lastRun, candidates, events, feedConflicts] = await Promise.all([
       isRestockEnabled(db),
       getLatestJobRun(db, RESTOCK_JOB_NAME),
-      selectRestockCandidates(db, now),
+      selectRestockCandidates(db, now, column),
       listRestockEvents(db, 200),
       // issue 226: krížová kontrola nášho stavu proti Shoptetovmu feedu —
       // varovanie s číslom a zoznamom priamo na tejto obrazovke, nikdy len
@@ -89,11 +91,12 @@ export function registerRestockRoutes(app: Hono<AppBindings>, db: Database, deps
   // (`.claude/rules/http-routes.md`).
   app.get("/api/restock/waiting", requireUser(db), zValidator("query", waitingQuery), async (c) => {
     const { limit, offset, supplier } = c.req.valid("query");
-    const page = await listRestockWaiting(db, new Date(), {
-      limit,
-      offset,
-      ...(supplier === undefined || supplier === "" ? {} : { supplier }),
-    });
+    const page = await listRestockWaiting(
+      db,
+      new Date(),
+      { limit, offset, ...(supplier === undefined || supplier === "" ? {} : { supplier }) },
+      await currentStockColumn(db),
+    );
     return c.json(page);
   });
 

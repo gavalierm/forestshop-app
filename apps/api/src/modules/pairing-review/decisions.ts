@@ -101,32 +101,44 @@ async function upsertPairingDecisionRow(tx: UpsertExecutor, input: UpsertDecisio
   });
 }
 
+/**
+ * „↩ Vrátiť" / „Zrušiť značku" (rozhodnutie Párovania): zmaže rozhodnutie
+ * produktu (`onlyStatus` = len rozhodnutie s týmto stavom) a zapíše audit.
+ * Zámerne NEMAŽE odkaz v `product_supplier_link_override` (design komentár
+ * na tickete) — človek ho môže chcieť ponechať aj po vrátení rozhodnutia späť
+ * na "nezrevidované". Idempotentné: produkt bez (takého) rozhodnutia
+ * (dvojklik / zastaraná karta) je no-op, nikdy chyba — nič sa nezmenilo, takže
+ * sa ani nepíše audit záznam (rovnaký princíp ako "audit `entity` = to, čo sa
+ * REÁLNE mutuje", `.claude/rules/orders.md`). Volá ho aj „✓ Vybavené" na
+ * karte produktu, ktorý dodávateľ znova má (`upozornenia/service.ts`).
+ */
+export async function revertPairingDecisionRow(
+  tx: UpsertExecutor & Pick<Database, "delete">,
+  input: { readonly productKey: string; readonly actorUserId: string; readonly now: Date; readonly onlyStatus?: PairingDecisionStatus },
+): Promise<void> {
+  const [previous] = await tx
+    .select({ status: pairingDecisions.status, url: pairingDecisions.url })
+    .from(pairingDecisions)
+    .where(eq(pairingDecisions.productKey, input.productKey))
+    .limit(1);
+  if (previous === undefined) return;
+  if (input.onlyStatus !== undefined && previous.status !== input.onlyStatus) return;
+
+  await tx.delete(pairingDecisions).where(eq(pairingDecisions.productKey, input.productKey));
+  await record(tx, {
+    at: input.now,
+    actorUserId: input.actorUserId,
+    action: "pairing_decision.reverted",
+    entity: "pairing_decision",
+    entityId: input.productKey,
+    data: { productKey: input.productKey, previousStatus: previous.status, previousUrl: previous.url },
+  });
+}
+
 export async function setPairingDecision(db: Database, input: SetPairingDecisionInput): Promise<SetPairingDecisionResult> {
   return db.transaction(async (tx) => {
     if (input.status === "revert") {
-      // Zámerne NEMAŽE odkaz v `product_supplier_link_override` (design
-      // komentár na tickete) — človek ho môže chcieť ponechať aj po
-      // vrátení rozhodnutia späť na "nezrevidované".
-      const [previous] = await tx
-        .select({ status: pairingDecisions.status, url: pairingDecisions.url })
-        .from(pairingDecisions)
-        .where(eq(pairingDecisions.productKey, input.productKey))
-        .limit(1);
-      // Idempotentné: "↩ Vrátiť" na produkte, čo už žiadne rozhodnutie nemá
-      // (dvojklik / zastaraná karta), je no-op ok, nikdy chyba — nič sa
-      // nezmenilo, takže sa ani nepíše audit záznam (rovnaký princíp ako
-      // "audit `entity` = to, čo sa REÁLNE mutuje", `.claude/rules/orders.md`).
-      if (previous === undefined) return "ok";
-
-      await tx.delete(pairingDecisions).where(eq(pairingDecisions.productKey, input.productKey));
-      await record(tx, {
-        at: input.now,
-        actorUserId: input.actorUserId,
-        action: "pairing_decision.reverted",
-        entity: "pairing_decision",
-        entityId: input.productKey,
-        data: { productKey: input.productKey, previousStatus: previous.status, previousUrl: previous.url },
-      });
+      await revertPairingDecisionRow(tx, input);
       return "ok";
     }
 
