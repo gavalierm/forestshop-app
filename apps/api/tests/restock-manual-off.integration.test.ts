@@ -265,6 +265,35 @@ it("vypnutá automatika: import východisko nespraví ani nespotrebuje, pokles z
   expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
 });
 
+// Recenzia 4, nález 3: pri jednom sklade automatika nebeží, kým prvý import po
+// jej zapnutí nespraví východisko — inak by zapla veľkosti vypnuté ručne pred zapnutím.
+it("jeden sklad, zapnutá automatika bez východiska: beh nič nezapíše; po importe zapíše", async () => {
+  const { db, ingest, variant } = await setup({ restock: false });
+  const soldOutBoth = withField(withField(SELLING_58_60, "4859/58", "stock", "0"), "4859/60", "stock", "0");
+  await ingest(soldOutBoth, NOW1);
+  await db.insert(supplierStock).values({ ...SUPPLIER_ROW, sizeLabel: "58", availability: "available" });
+  await setRestockEnabled(db, true, NOW1);
+  const importToShoptet = vi.fn(() =>
+    Promise.resolve({ ok: true as const, processed: 1, updated: 1, failed: 0, errorDetail: null, rawResultText: "OK" }),
+  );
+
+  const stopped = await runRestock({ db, now: new Date(NOW1.getTime() + 600_000), config: CONFIG, importToShoptet });
+  expect(stopped).toMatchObject({ status: "stopped" });
+  expect(stopped.status === "stopped" ? stopped.reason : "").toContain("čaká sa na prvý import po zapnutí automatiky");
+  expect(importToShoptet).not.toHaveBeenCalled();
+  expect(await db.select().from(restockEvents)).toEqual([]);
+
+  // Prvý import po zapnutí: východisko (58 vypnutá ručne pred zapnutím ostane vypnutá).
+  await ingest(withField(soldOutBoth, "4859/46", "stock", "6"), NOW2);
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: NOW2 });
+  await db.insert(supplierStock).values({ ...SUPPLIER_ROW, sizeLabel: "60", availability: "available", checkedAt: NOW2, confirmedAt: new Date(NOW2.getTime() - 3_600_000) });
+
+  const written = await runRestock({ db, now: new Date(NOW2.getTime() + 600_000), config: CONFIG, importToShoptet });
+  expect(written).toMatchObject({ status: "ok", codes: ["4859/60"] });
+  expect(importToShoptet).toHaveBeenCalled();
+  expect(await db.select({ code: restockEvents.variantCode }).from(restockEvents)).toEqual([{ code: "4859/60" }]);
+});
+
 // Pokles zásoby po zápise „Nie je skladom" z Párovania je vlastné rozhodnutie
 // appky, nie ručné vypnutie — restock ho smie zapnúť ako doteraz.
 // Ručná značka produktu (rozhodnutie Párovania) má prednosť pred automatikou

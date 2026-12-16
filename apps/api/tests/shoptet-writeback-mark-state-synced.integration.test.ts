@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
 import { pairingDecisions, users } from "../src/db/schema.js";
+import { setPairingDecision } from "../src/modules/pairing-review/decisions.js";
 import { markStateSynced } from "../src/modules/shoptet-writeback/mark-state-synced.js";
 import { selectChangedStateDecisions } from "../src/modules/shoptet-writeback/select-states.js";
 import { withCleanDb } from "./helpers/db.js";
@@ -112,5 +113,26 @@ describe("markStateSynced", () => {
     const [row] = await db.select({ v: pairingDecisions.stateSyncedAt }).from(pairingDecisions).where(eq(pairingDecisions.productKey, "P5"));
     expect(row?.v).toBeNull();
     expect((await selectChangedStateDecisions(db, "stock")).productKeys).toEqual(["P5"]);
+  });
+
+  // Recenzia 4, nález 1: rovnaké rozhodnutie uložené znova POČAS behu (tlačidlo
+  // Predaj skončil kliknuté druhýkrát) — beh ho nesmie označiť ako zapísané.
+  it("rovnaké rozhodnutie uložené znova počas behu: beh produkt neoznačí ako zapísaný", async () => {
+    await insertTestVariantForProduct(db, "P6", "P6", {});
+    await db.insert(pairingDecisions).values({
+      productKey: "P6",
+      status: "discontinued",
+      url: null,
+      decidedBy: userId,
+      decidedAt: new Date("2026-01-01T09:00:00Z"),
+      updatedAt: new Date("2026-01-01T09:00:00Z"),
+    });
+    // Beh začal o 10:00, rozhodnutie sa uložilo znova o 10:05, beh označuje potom.
+    expect(await setPairingDecision(db, { productKey: "P6", status: "discontinued", actorUserId: userId, now: new Date("2026-01-01T10:05:00Z") })).toBe("ok");
+
+    await markStateSynced(db, ["P6"], new Date("2026-01-01T10:00:00Z"));
+
+    const [row] = await db.select({ v: pairingDecisions.stateSyncedAt }).from(pairingDecisions).where(eq(pairingDecisions.productKey, "P6"));
+    expect(row?.v).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../src/db/client.js";
-import { products, restockEvents, supplierStock, variants } from "../src/db/schema.js";
+import { products, restockEvents, restockManualOffBaseline, supplierStock, variants } from "../src/db/schema.js";
 import type { ShoptetImportConfig } from "../src/modules/shoptet-writeback/config.js";
 import { effectiveAvailabilityText } from "../src/modules/catalog/availability.js";
 import { selectRestockCandidates } from "../src/modules/restock/queries.js";
@@ -37,6 +37,8 @@ describe("Vypredané → Skladom: texty dostupnosti", () => {
     // ten nesmie byť starší než 3 hodiny — jeden sklad = `stock`.
     snapshotId = await insertTestSnapshot(db, { fetchedAt: NOW });
     await setRestockEnabled(db, true, NOW);
+    // Východisko ručných vypnutí pri jednom sklade už prebehlo (inak automatika nebeží).
+    await db.insert(restockManualOffBaseline).values({ id: "default", doneAt: NOW });
   });
   afterEach(async () => {
     await close();

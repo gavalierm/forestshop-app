@@ -33,6 +33,8 @@ describe("prepínanie Vypredané → Skladom", () => {
     // ten nesmie byť starší než 3 hodiny — jeden sklad = `stock`.
     snapshotId = await insertTestSnapshot(db, { fetchedAt: NOW });
     await setRestockEnabled(db, true, NOW);
+    // Východisko ručných vypnutí pri jednom sklade už prebehlo (inak automatika nebeží).
+    await db.insert(restockManualOffBaseline).values({ id: "default", doneAt: NOW });
   });
   afterEach(async () => {
     await close();

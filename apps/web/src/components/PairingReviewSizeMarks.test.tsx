@@ -31,7 +31,7 @@ afterEach(() => {
 it("rozbalenie načíta veľkosti; „Dodávateľ nemá“ a „Zrušiť značku“ odošlú značku a zoznam sa obnoví; ukončená veľkosť tlačidlo nemá", async () => {
   fetchPairingSizeMarks.mockResolvedValue(SIZES);
   sendPairingSizeMark.mockResolvedValue(undefined);
-  render(<PairingReviewSizeMarks productKey="P" onSessionExpired={() => {}} />);
+  render(<PairingReviewSizeMarks productKey="P" decisionStatus={null} onSessionExpired={() => {}} />);
 
   expect(fetchPairingSizeMarks).not.toHaveBeenCalled();
   fireEvent.click(screen.getByTestId("pairing-review-sizes-toggle-P"));
@@ -63,23 +63,44 @@ it("rozbalenie načíta veľkosti; „Dodávateľ nemá“ a „Zrušiť značku
 it("chyba servera pri značke sa ukáže ako hláška", async () => {
   fetchPairingSizeMarks.mockResolvedValue(SIZES);
   sendPairingSizeMark.mockRejectedValue(new Error("Predaj tejto veľkosti skončil — značka sa jej nenastavuje"));
-  render(<PairingReviewSizeMarks productKey="P" onSessionExpired={() => {}} />);
+  render(<PairingReviewSizeMarks productKey="P" decisionStatus={null} onSessionExpired={() => {}} />);
 
   fireEvent.click(screen.getByTestId("pairing-review-sizes-toggle-P"));
   fireEvent.click(await screen.findByTestId("pairing-review-size-off-P/L"));
   expect((await screen.findByRole("alert")).textContent).toContain("Predaj tejto veľkosti skončil");
 });
 
-// Recenzia 3, nález 5: veľkosť produktu s rozhodnutím Párovania nie je „automatika“.
-it("veľkosť produktu s rozhodnutím „Dodávateľ nemá skladom“ alebo „Predaj skončil“ ukáže, že ju riadi rozhodnutie produktu", async () => {
-  fetchPairingSizeMarks.mockResolvedValueOnce([{ ...SIZE, code: "U/L", sizeLabel: "L", productDecision: "unavailable" }]);
-  render(<PairingReviewSizeMarks productKey="U" onSessionExpired={() => {}} />);
+// Recenzia 3, nález 5: veľkosť produktu s rozhodnutím Párovania nie je „automatika“;
+// značka sa pri nej nedá zrušiť (automatike ju vráti až zrušenie rozhodnutia).
+it("veľkosť produktu s rozhodnutím „Dodávateľ nemá skladom“ alebo „Predaj skončil“ ukáže, že ju riadi rozhodnutie produktu, bez „Zrušiť značku“", async () => {
+  fetchPairingSizeMarks.mockResolvedValueOnce([
+    { ...SIZE, code: "U/L", sizeLabel: "L", productDecision: "unavailable" },
+    { ...SIZE, code: "U/XL", sizeLabel: "XL", productDecision: "unavailable", marked: true },
+  ]);
+  render(<PairingReviewSizeMarks productKey="U" decisionStatus="unavailable" onSessionExpired={() => {}} />);
   fireEvent.click(screen.getByTestId("pairing-review-sizes-toggle-U"));
-  expect((await screen.findByTestId("pairing-review-size-status-U/L")).textContent).toBe("riadi rozhodnutie produktu „Dodávateľ nemá skladom“");
+  expect((await screen.findByTestId("pairing-review-size-status-U/L")).textContent).toBe("📦 Riadi rozhodnutie produktu „Dodávateľ nemá skladom“");
+  expect(screen.getByTestId("pairing-review-size-status-U/XL").textContent).toBe("✋ Dodávateľ nemá");
+  expect(screen.queryByTestId("pairing-review-size-clear-U/XL")).toBeNull();
   cleanup();
 
   fetchPairingSizeMarks.mockResolvedValueOnce([{ ...SIZE, code: "D/L", sizeLabel: "L", productDecision: "discontinued" }]);
-  render(<PairingReviewSizeMarks productKey="D" onSessionExpired={() => {}} />);
+  render(<PairingReviewSizeMarks productKey="D" decisionStatus="discontinued" onSessionExpired={() => {}} />);
   fireEvent.click(screen.getByTestId("pairing-review-sizes-toggle-D"));
-  expect((await screen.findByTestId("pairing-review-size-status-D/L")).textContent).toBe("riadi rozhodnutie produktu „Predaj skončil“");
+  expect((await screen.findByTestId("pairing-review-size-status-D/L")).textContent).toBe("🚫 Riadi rozhodnutie produktu „Predaj skončil“");
+});
+
+// Recenzia 4: zmena rozhodnutia produktu (Predaj skončil, Zrušiť značku) mení, kto veľkosti riadi.
+it("otvorený zoznam veľkostí sa po zmene rozhodnutia produktu načíta znova", async () => {
+  fetchPairingSizeMarks.mockResolvedValueOnce([{ ...SIZE, code: "R/L", sizeLabel: "L" }]);
+  const { rerender } = render(<PairingReviewSizeMarks productKey="R" decisionStatus={null} onSessionExpired={() => {}} />);
+  fireEvent.click(screen.getByTestId("pairing-review-sizes-toggle-R"));
+  expect((await screen.findByTestId("pairing-review-size-status-R/L")).textContent).toBe("automatika");
+
+  fetchPairingSizeMarks.mockResolvedValueOnce([{ ...SIZE, code: "R/L", sizeLabel: "L", productDecision: "discontinued" }]);
+  rerender(<PairingReviewSizeMarks productKey="R" decisionStatus="discontinued" onSessionExpired={() => {}} />);
+  await waitFor(() => {
+    expect(screen.getByTestId("pairing-review-size-status-R/L").textContent).toBe("🚫 Riadi rozhodnutie produktu „Predaj skončil“");
+  });
+  expect(fetchPairingSizeMarks).toHaveBeenCalledTimes(2);
 });

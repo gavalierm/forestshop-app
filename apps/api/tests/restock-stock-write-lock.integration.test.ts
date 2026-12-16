@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Database } from "../src/db/client.js";
-import { pairingDecisions, products, supplierStock, users, variants } from "../src/db/schema.js";
+import { pairingDecisions, products, restockManualOffBaseline, supplierStock, users, variants } from "../src/db/schema.js";
 import { runRestock, setRestockEnabled } from "../src/modules/restock/run.js";
 import type { ShoptetImportConfig } from "../src/modules/shoptet-writeback/config.js";
 import { insertTestSnapshot } from "./helpers/catalog.js";
@@ -44,6 +44,8 @@ beforeEach(async () => {
   ({ db, close } = await withCleanDb());
   snapshotId = await insertTestSnapshot(db, { fetchedAt: NOW });
   await setRestockEnabled(db, true, NOW);
+  // Východisko ručných vypnutí pri jednom sklade už prebehlo (inak automatika nebeží).
+  await db.insert(restockManualOffBaseline).values({ id: "default", doneAt: NOW });
   await db.insert(supplierStock).values({
     link: LINK,
     host: "huntingshop.eu",

@@ -296,4 +296,37 @@ describe("stavový zápis pri dvoch skladoch: značka veľkosti a Predaj skonči
     },
     TEST_TIMEOUT_MS,
   );
+
+  // Recenzia 4, nález 2: vybavená karta „kusy v predajni“ neblokuje kartu
+  // nového obdobia rozhodnutia (Zrušiť značku a znova Predaj skončil).
+  it(
+    "Predaj skončil → karta → Vybavené → Zrušiť značku → znova Predaj skončil s rovnakými kusmi: karta vznikne, po doprodaní sa zatvorí a dokončenie je v completedAfterSellOut",
+    async () => {
+      await addSize("P9", "P9/M", "1", "M", 2, 1);
+      const cards = async (): Promise<(typeof upozornenie.$inferSelect)[]> =>
+        db.select().from(upozornenie).where(eq(upozornenie.dedupKey, `${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}P9`)).orderBy(upozornenie.createdAt);
+      expect(await setPairingDecision(db, { productKey: "P9", status: "discontinued", actorUserId: userId, now: new Date("2026-12-16T10:00:00Z") })).toBe("ok");
+      await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-12-16T10:55:00Z"));
+      const [card] = await cards();
+      if (card === undefined) throw new Error("karta chýba");
+      expect(await resolveUpozornenie(db, { id: card.id, resolvedByUserId: userId, now: new Date("2026-12-16T11:00:00Z") })).toBe(true);
+      expect(await setPairingDecision(db, { productKey: "P9", status: "revert", actorUserId: userId, now: new Date("2026-12-16T11:05:00Z") })).toBe("ok");
+      expect(await setPairingDecision(db, { productKey: "P9", status: "discontinued", actorUserId: userId, now: new Date("2026-12-16T11:10:00Z") })).toBe("ok");
+
+      await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-12-16T11:55:00Z"));
+      const again = await cards();
+      expect(again).toHaveLength(2);
+      expect(again[1]?.resolvedAt).toBeNull();
+      expect(again[1]?.details).toBe(card.details);
+
+      await db.update(variants).set({ stockByWarehouse: { [SHOP]: 0, [SUPPLIER]: 0 }, stock: 0 }).where(eq(variants.code, "P9/M"));
+      const sold = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-12-16T12:55:00Z"));
+
+      expect(sold.state).toMatchObject({ status: "ok", productCount: 1, completedAfterSellOut: ["P9"] });
+      const [, closed] = await cards();
+      expect(closed?.resolvedAt).not.toBeNull();
+      expect(closed?.details).toContain("Dokončené po doprodaní");
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
