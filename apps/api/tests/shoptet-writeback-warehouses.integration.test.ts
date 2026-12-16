@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
-import { pairingDecisions, upozornenie, users } from "../src/db/schema.js";
+import { catalogSnapshots, pairingDecisions, upozornenie, users } from "../src/db/schema.js";
 import { shoptetWritebackJob } from "../src/modules/scheduler/jobs.js";
 import { runShoptetWritebackSequence } from "../src/modules/shoptet-writeback/run-writeback-sequence.js";
 import { setStateWritebackEnabled } from "../src/modules/shoptet-writeback/state-writeback-settings.js";
@@ -189,7 +189,7 @@ describe("stavový zápis do Shoptetu pri viacerých skladoch", () => {
   );
 
   it(
-    "znova stiahnutý starší export s jedným skladom (duplikát) nevráti zápis k stock",
+    "znova stiahnutý starší export s jedným skladom (duplikát) zápis zastaví, nikdy nezapíše stock",
     async () => {
       expect(await saveSupplierWarehouseName(db, "Dodávatelia", NOW)).toEqual({ ok: true, name: "Dodávatelia" });
       // Starší prijatý export s jediným `stock`, ktorý duplicitné stiahnutie práve potvrdilo.
@@ -200,6 +200,48 @@ describe("stavový zápis do Shoptetu pri viacerých skladoch", () => {
       });
 
       const result = await runShoptetWritebackSequence(db, fixtureConfig(), NOW);
+
+      expect(result.state.status).toBe("stopped");
+      expect(fixture.uploadedCsvs()).toEqual([]);
+      expect(await openCards()).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "odmietnutý nečitateľný export (bez hlavičky) po prijatom exporte s jedným skladom: žiadny zápis do stock",
+    async () => {
+      await insertTestSnapshot(db, { fetchedAt: new Date("2026-12-16T10:30:00Z"), columns: ["code", "stock"] });
+      await insertTestSnapshot(db, {
+        fetchedAt: new Date("2026-12-16T10:40:00Z"),
+        columns: [],
+        verdict: "rejected",
+        rejectionReason: "Export sa nedal prečítať.",
+      });
+
+      const result = await runShoptetWritebackSequence(db, fixtureConfig(), NOW);
+
+      expect(result.state.status).toBe("stopped");
+      expect(fixture.uploadedCsvs()).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "po odmietnutom exporte sa zápis obnoví, keď ďalšie stiahnutie potvrdí posledný prijatý export (duplikát)",
+    async () => {
+      expect(await saveSupplierWarehouseName(db, "Dodávatelia", NOW)).toEqual({ ok: true, name: "Dodávatelia" });
+      await insertTestSnapshot(db, {
+        fetchedAt: new Date("2026-12-16T10:30:00Z"),
+        columns: [],
+        verdict: "rejected",
+        rejectionReason: "Export sa nedal prečítať.",
+      });
+      expect((await runShoptetWritebackSequence(db, fixtureConfig(), NOW)).state.status).toBe("stopped");
+
+      // Ďalšie stiahnutie je zhodné s prijatým exportom z 10:20 — duplikát mu posunie potvrdenie.
+      await db.update(catalogSnapshots).set({ lastConfirmedAt: new Date("2026-12-16T11:20:00Z") }).where(eq(catalogSnapshots.fetchedAt, new Date("2026-12-16T10:20:00Z")));
+      const result = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-12-16T11:50:00Z"));
 
       expect(result.state).toMatchObject({ status: "ok" });
       const [header] = (fixture.uploadedCsvs()[0] ?? "").replace(/^\uFEFF/, "").split("\r\n");
