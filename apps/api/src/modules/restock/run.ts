@@ -225,8 +225,8 @@ async function runRestockWriteLocked(options: RunRestockOptions): Promise<Restoc
 /**
  * Rozhodnutie majiteľa 7. 12. 2026: výslovný text „Skladom" / „Momentálne
  * vypredané" v poli riadka prepisuje predvolený text obchodu — je to starý
- * tvar zápisu appky a pri KAŽDOM zápise riadka (zapnutie aj vypnutie, recenzia
- * 16. 12. 2026) sa vyprázdni (`availabilityTextCleanup` nad uloženými textami
+ * tvar zápisu appky a pri KAŽDOM zápise riadka (zapnutie aj vypnutie) sa
+ * vyprázdni (`availabilityTextCleanup` nad uloženými textami
  * z posledného importu). Pri vypnutí je to dôležité: starý restock zapisoval
  * `availabilityOutOfStock` „Skladom", takže vypnutá veľkosť by inak ukazovala
  * „Skladom", hoci sa kúpiť nedá. Každé pole ide samostatným

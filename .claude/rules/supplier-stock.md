@@ -155,7 +155,7 @@ paths:
   zvýšenie skladu dodávateľov, aj z chýbajúcej hodnoty v DB), skončí predaj
   VEĽKOSTI (skrytá veľkosť alebo text „skon“, `isSaleEndedVariant`). Skrytý
   produkt (`discontinued` pre viditeľnosť produktu) ani variant, ktorý dočasne
-  zmizne z exportu, značku NEZRUŠIA (recenzia 2, 16. 12. 2026). **„✓ Vybavené" na karte zruší značku** (rozhodnutie
+  zmizne z exportu, značku NEZRUŠIA. **„✓ Vybavené" na karte zruší značku** (rozhodnutie
   majiteľa 6. 12. 2026: majiteľ veľkosti vypína, keď produkt už nechce
   predávať, hoci ho dodávateľ má) — `resolveUpozornenie` v tej istej
   transakcii ako vybavenie karty, LEN pri type `velkost_vypnuta` a LEN pri
@@ -177,11 +177,12 @@ paths:
   zápise variantov (nové odvodenie) a označení chýbajúcich PRESNE tie
   varianty, ktoré by restock v tej chvíli zapol vo vypredanej vetve
   (`soldOutRestockBranch` vrátane `feedNotInStock` + `restockEligible`) —
-  tá istá cesta, podmienky aj dedupKey. Okamih určuje riadok v DB, nie čas
+  tá istá cesta, podmienky aj dedupKey. Vynechá veľkosti, ktorým 0 zapísala
+  appka (`app_off_written_at IS NOT NULL`, napr. zrušené „Dodávateľ nemá
+  skladom"); ich neskoršie ručné vypnutie zachytí bežný pokles. Okamih určuje riadok v DB, nie čas
   ani migrácia (v čase migrácie má DB ešte staré odvodenie stavu); rollback
   importu vráti aj riadok. Tabuľka je v `TRUNCATE` zozname testov, takže
-  východisko beží pri prvom importe KAŽDÉHO testu. **Viac skladov (recenzia
-  16. 12. 2026):** samostatný riadok `warehouse` (jeden sklad `default`); vloží
+  východisko beží pri prvom importe KAŽDÉHO testu. **Viac skladov:** samostatný riadok `warehouse` (jeden sklad `default`); vloží
   sa LEN pri nastavenom sklade dodávateľov, ktorý export má a ktorý NIE JE
   prázdny (`StockWatch.empty`: žiadny neukončený riadok exportu v ňom nemá
   kladnú hodnotu) — inak karta `sklad_dodavatelov` „Sklad dodávateľov je
@@ -190,7 +191,7 @@ paths:
   `warehouse` sa zmaže, takže po vyplnení sa východisko spraví znova. Kým
   riadok východiska neexistuje (`default` pri jednom sklade, `warehouse` pri
   viacerých), restock vráti `stopped` s dôvodom a nič nezapíše
-  (`isManualOffBaselineDone`, recenzia 4); testy, ktoré púšťajú restock bez
+  (`isManualOffBaselineDone`); testy, ktoré púšťajú restock bez
   importu pri zapnutej automatike, riadok vkladajú samy. **Súbeh so stavovým zápisom:** restock drží `STOCK_WRITE_LOCK_KEY`
   (`withStockWriteLock`) od výberu po zápis do DB a tesne pred nahraním znova
   vyradí kódy mimo `automationScope` (`automatedCodes`: značka veľkosti alebo

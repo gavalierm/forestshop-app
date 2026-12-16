@@ -409,7 +409,14 @@ async function applyManualOffBaseline(tx: ManualOffExecutor, now: Date, watch: S
     .onConflictDoNothing()
     .returning({ id: restockManualOffBaseline.id });
   if (inserted.length === 0) return null;
-  return markManualOff(tx, watch.kind === "total" ? soldOutRestockBranch : switchOnBranch(`stock:${watch.name}`), now, "baseline", true);
+  // Veľkosť, ktorej 0 zapísala appka (`app_off_written_at`, automatika alebo
+  // stavový zápis, napr. zrušené „Dodávateľ nemá skladom"), nie je ručné
+  // vypnutie: východisko ju vynechá, inak by ju automatika už nezapla. Ručné
+  // vypnutie po zápise appky (človek v Shoptete zapne a znova vypne) zachytí
+  // bežný pokles (`findStockChanges`): import so zapnutou veľkosťou posunie
+  // `last_seen_at` za `app_off_written_at`, takže ďalší pokles už nie je zápis appky.
+  const branch = watch.kind === "total" ? soldOutRestockBranch : switchOnBranch(`stock:${watch.name}`);
+  return markManualOff(tx, and(branch, isNull(variants.appOffWrittenAt)) as SQL, now, "baseline", true);
 }
 
 /** Karta „Sklad dodávateľov je prázdny" (typ `sklad_dodavatelov`): pri prázdnom sklade ju založí/obnoví, inak zatvorí. */

@@ -296,7 +296,7 @@ export async function selectChangedStateDecisions(db: Database, stockColumn: Sta
 /**
  * Vyprázdnenie starých textov dostupnosti pre KAŽDÝ riadok, ktorý stavový zápis
  * zapíše (po `dedupeStateRowsByCode`, ako hlavné fázy): rozhodnutie produktu,
- * značka veľkosti aj čakajúci „Predaj skončil" (recenzia, nález 1). Riadok s
+ * značka veľkosti aj čakajúci „Predaj skončil". Riadok s
  * textom „Predaj skončil" je ukončený, inak zásoba 0. Vyprázdňuje sa LEN
  * neprázdne pole (`availabilityTextCleanup`).
  */
