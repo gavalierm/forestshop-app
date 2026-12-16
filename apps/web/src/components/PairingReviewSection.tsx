@@ -254,7 +254,7 @@ export function PairingReviewSection({ role, onSessionExpired }: { readonly role
       <p>
         Produkty bez napárovaného odkazu na dodávateľa — vľavo náš produkt, vpravo najlepší nájdený kandidát (ak ho
         appka u dodávateľa s automatickým vyhľadávaním našla). Na karte priamo potvrdíš navrhnutý odkaz, vyberieš
-        iného kandidáta alebo zadáš vlastnú URL, prípadne označíš produkt ako „Nie je skladom“/„Už sa nebude
+        iného kandidáta alebo zadáš vlastnú URL, prípadne označíš produkt ako „Dodávateľ nemá skladom“/„Už sa nebude
         predávať“.
       </p>
 

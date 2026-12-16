@@ -15,7 +15,7 @@ const TEST_TIMEOUT_MS = 120_000; // rovnaká rezerva ako shoptet-writeback-seque
 const NOW = new Date("2026-12-16T10:50:00Z");
 
 // E-shop s dvoma skladmi: Shoptet zapíše `stock` do PREDVOLENÉHO skladu =
-// predajne. Stavový zápis („Nie je skladom" → zásoba 0) preto smie ísť len do
+// predajne. Stavový zápis („Dodávateľ nemá skladom" → zásoba 0) preto smie ísť len do
 // `stock:<sklad dodávateľov>`; bez známeho skladu sa nenahrá nič a vznikne karta.
 describe("stavový zápis do Shoptetu pri viacerých skladoch", () => {
   let db: Database;
@@ -32,7 +32,7 @@ describe("stavový zápis do Shoptetu pri viacerých skladoch", () => {
       .returning({ id: users.id });
     if (user === undefined) throw new Error("testovací používateľ sa nepodarilo vložiť");
     await setStateWritebackEnabled(db, true, new Date("2026-12-01T00:00:00Z"));
-    // Varianty (a s nimi starší prijatý snapshot s jediným `stock`) + rozhodnutie „Nie je skladom".
+    // Varianty (a s nimi starší prijatý snapshot s jediným `stock`) + rozhodnutie „Dodávateľ nemá skladom".
     await insertTestVariantForProduct(db, "P1", "P1/S", { pairCode: "1" });
     await db.insert(pairingDecisions).values({
       productKey: "P1",

@@ -33,7 +33,7 @@ export function TerminalButtons({
         data-testid={`pairing-review-unavailable-${productKey}`}
         title="visible + Vypredané, stock 0 — dočasne, ostáva na re-kontrolu"
       >
-        📦 Nie je skladom
+        📦 Dodávateľ nemá skladom
       </button>
       <button
         type="button"

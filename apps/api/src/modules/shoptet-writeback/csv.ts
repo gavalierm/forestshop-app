@@ -139,7 +139,7 @@ export function buildRestockCsv(rows: readonly RestockCsvRow[]): Buffer {
   return Buffer.from(bom + lines.join("\r\n") + "\r\n", "utf8");
 }
 
-// issue 387 E7: stavový zápis (rozhodnutia "📦 Nie je skladom"/"🚫 Už sa
+// issue 387 E7: stavový zápis (rozhodnutia "📦 Dodávateľ nemá skladom"/"🚫 Už sa
 // nebude predávať" z obrazovky Párovanie) — DRUHÝ, SAMOSTATNÝ CSV import,
 // nikdy kombinovaný s linkovým vyššie. Vlastný tvar riadku (stĺpce sú
 // DISJUNKTNÉ od `WritebackRow` — žiadny `internalNote`, takže existujúce
