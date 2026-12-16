@@ -118,3 +118,23 @@ it("nastavený sklad dodávateľov, ktorý export nemá: import odmietnutý, kat
   expect(cards).toHaveLength(1);
   expect(cards[0]?.details).toContain("stock:Sklad dodávateľov");
 });
+
+it("po prijatom exporte so skladmi je starý tvar so stĺpcom stock odmietnutý: katalóg nezmenený, karta v Upozorneniach", async () => {
+  const { db, dir } = await boot();
+  const first = await importCatalog(db, { fetchExport: fetcherOf(multiWarehouseExport()), now: NOW, rawDir: dir, limits: TEST_LIMITS });
+  expect(first.status).toBe("accepted");
+  const [predtym] = await db.select().from(variants).where(eq(variants.code, "40237/3XL"));
+
+  const later = new Date(NOW.getTime() + 60 * 60 * 1000);
+  const result = await importCatalog(db, { fetchExport: fetcherOf(FIXTURE), now: later, rawDir: dir, limits: TEST_LIMITS });
+
+  expect(result.status).toBe("rejected");
+  const reason = result.status === "rejected" ? result.reason : "";
+  expect(reason).toContain("Predvolený sklad, Dodávatelia");
+  expect(reason).toContain("Katalóg zostáva nezmenený");
+  const [potom] = await db.select().from(variants).where(eq(variants.code, "40237/3XL"));
+  expect(potom?.stock).toBe(predtym?.stock);
+  expect(potom?.stockByWarehouse).toEqual(predtym?.stockByWarehouse);
+  const cards = await db.select().from(upozornenie).where(eq(upozornenie.dedupKey, CATALOG_REJECTED_DEDUP_KEY));
+  expect(cards).toHaveLength(1);
+});

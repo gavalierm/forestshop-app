@@ -427,4 +427,21 @@ describe("judgeSnapshot — tvar zásoby (jeden sklad / viac skladov)", () => {
     // Posledný prijatý mal jediný `stock` a 14 014 riadkov; nový má sklady a rovnaký počet riadkov.
     expect(judgeSnapshot(candidate({ columns: MULTI_COLUMNS, previousAccepted: { rowCount: 14_014 } }))).toEqual({ verdict: "accepted" });
   });
+
+  it("starý tvar po prijatom exporte so skladmi je odmietnutý — nový tvar má prednosť", () => {
+    const judgement = judgeSnapshot({
+      ...candidate({ columns: FULL_COLUMNS, previousAccepted: { rowCount: 14_014 } }),
+      previousAcceptedWarehouses: ["Predvolený sklad", "Dodávatelia"],
+    });
+    expect(judgement.verdict).toBe("rejected");
+    const reason = judgement.verdict === "rejected" ? judgement.reason : "";
+    expect(reason).toContain("Predvolený sklad, Dodávatelia");
+    expect(reason).toContain("Katalóg zostáva nezmenený");
+  });
+
+  it("starý tvar po prijatom exporte bez skladov je prijatý ako doteraz", () => {
+    expect(
+      judgeSnapshot({ ...candidate({ columns: FULL_COLUMNS, previousAccepted: { rowCount: 14_014 } }), previousAcceptedWarehouses: null }),
+    ).toEqual({ verdict: "accepted" });
+  });
 });
