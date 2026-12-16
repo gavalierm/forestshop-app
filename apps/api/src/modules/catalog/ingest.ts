@@ -278,13 +278,12 @@ export async function ingestCatalog(
       // behu), aj keď samotná hodnota `id` (náhodné UUID) nenesie žiadny
       // časový význam.
       const [previous] = await tx
-        .select({ rowCount: catalogSnapshots.rowCount })
+        .select({ rowCount: catalogSnapshots.rowCount, stockWarehouses: catalogSnapshots.stockWarehouses })
         .from(catalogSnapshots)
         .where(eq(catalogSnapshots.verdict, "accepted"))
         .orderBy(desc(catalogSnapshots.fetchedAt), desc(catalogSnapshots.id))
         .limit(1);
-      // Sklad dodávateľov z nastavení: export s viacerými skladmi bez jeho
-      // stĺpca `stock:<názov>` brána odmietne (sklad v Shoptete premenovaný).
+      // Sklad dodávateľov: export so skladmi bez jeho `stock:<názov>` brána odmietne.
       const supplierWarehouse = await getSupplierWarehouseName(tx);
 
       // Zlyhané parsovanie je VŽDY "rejected" a nikdy nejde cez `judgeSnapshot` — nemá
@@ -319,6 +318,7 @@ export async function ingestCatalog(
                 unusableReasonCounts,
                 previousAccepted: options.confirmedRowCount === undefined ? (previous ?? null) : { rowCount: options.confirmedRowCount },
                 supplierWarehouse,
+                previousAcceptedWarehouses: previous?.stockWarehouses ?? null,
               },
               options.limits ?? DEFAULT_SNAPSHOT_LIMITS,
             );

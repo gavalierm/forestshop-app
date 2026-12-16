@@ -21,8 +21,10 @@ paths:
 - **Dva sklady: export nemá `stock` ani `stockLocation`, ale `stock:<presný názov
   skladu>` pre každý sklad** (diakritika aj medzery ostávajú, premenovanie skladu
   premenuje stĺpec). Brána prijme `stock` ALEBO aspoň jeden `stock:<sklad>`;
-  zmena tvaru oproti poslednému prijatému nie je dôvod na odmietnutie (porovnáva
-  sa len počet riadkov). Keď je nastavený sklad dodávateľov
+  prechod z `stock` na sklady nie je dôvod na odmietnutie. **Nový tvar má
+  prednosť:** keď posledný prijatý export mal sklady, export so starým `stock`
+  brána odmietne (`previousAcceptedWarehouses`; pokazená šablóna exportu alebo
+  zrušený sklad by inak vrátili zápis k `stock` = predajňa). Keď je nastavený sklad dodávateľov
   (`supplier_warehouse_settings`) a export s viacerými skladmi jeho stĺpec nemá,
   brána export odmietne. `variant.stock` = SÚČET skladov (tak predáva e-shop,
   nároky ho robia záporným — záporné nie je `invalid_stock`), `variant.

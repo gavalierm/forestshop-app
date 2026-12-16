@@ -81,6 +81,12 @@ export interface SnapshotCandidate {
   // `stock:<názov>` — inak bol sklad v Shoptete premenovaný a spätný zápis by
   // nevedel, kam zapisovať.
   readonly supplierWarehouse?: string | null;
+  // Sklady posledného prijatého exportu (`catalog_snapshot.stock_warehouses`);
+  // `null`/chýba = posledný prijatý mal jediný `stock`. Nový tvar má prednosť:
+  // keď už raz prišiel export so skladmi, starý tvar sa odmietne (pokazená
+  // šablóna exportu, omylom zrušený sklad) — inak by sa ticho stratili zásoby
+  // po skladoch a spätný zápis by sa vrátil k `stock` = predajňa.
+  readonly previousAcceptedWarehouses?: readonly string[] | null;
 }
 
 export type SnapshotJudgement =
@@ -107,6 +113,7 @@ function candidateIsValid(candidate: SnapshotCandidate): boolean {
   if (!isFiniteNumber(candidate.malformedRowCount)) return false;
   if (!isFiniteNumber(candidate.usableRecordCount)) return false;
   if (candidate.supplierWarehouse != null && typeof candidate.supplierWarehouse !== "string") return false;
+  if (candidate.previousAcceptedWarehouses != null && !Array.isArray(candidate.previousAcceptedWarehouses)) return false;
   // `!=` (nie `!==`) zámerne — `previousAccepted: undefined` (pole úplne chýba
   // za behu, alebo ho stratí JSON round-trip) sa má správať rovnako ako `null`
   // (prvý import), nikdy nedereferencovať `.rowCount` na `undefined`. Rovnaká
@@ -214,6 +221,13 @@ export function judgeSnapshot(
       ? ` Zásoba musí byť v stĺpci stock alebo aspoň v jednom stĺpci ${STOCK_WAREHOUSE_PREFIX}<názov skladu>.`
       : "";
     return rejected(`V exporte chýbajú povinné stĺpce: ${missing.join(", ")}.${stockVeta}`);
+  }
+
+  const previousWarehouses = candidate.previousAcceptedWarehouses ?? [];
+  if (warehouses === null && previousWarehouses.length > 0) {
+    return rejected(
+      `Export má starý tvar so stĺpcom stock (jeden sklad), hoci posledný prijatý export mal sklady (${previousWarehouses.join(", ")}). Skontrolujte v Shoptete sklady a šablónu exportu produktov.`,
+    );
   }
 
   const supplierWarehouse = candidate.supplierWarehouse ?? null;
