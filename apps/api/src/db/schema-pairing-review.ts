@@ -197,9 +197,10 @@ export const pairingDecisions = pgTable(
       .references(() => users.id, { onDelete: "restrict" }),
     // Business čas TOHTO rozhodnutia (obnovuje sa pri KAŽDOM prepísaní, nie
     // len pri prvom vytvorení riadku — appka nedrží históriu rozhodnutí,
-    // len posledné). `updatedAt` nesie v tejto verzii VŽDY tú istú hodnotu
-    // ako `decidedAt` (obe stĺpce sa nastavujú v tom istom upserte) —
-    // ponechané ako samostatný technický stĺpec (rovnaká konvencia ako
+    // len posledné). `updatedAt` = okamih poslednej ZMENY rozhodnutia (stav
+    // alebo odkaz); opakované uloženie toho istého ho neposunie
+    // (`pairing-review/decisions.ts`), inak nesie tú istú hodnotu ako
+    // `decidedAt` — ponechané ako samostatný technický stĺpec (rovnaká konvencia ako
     // `productSupplierLinkOverrides.updatedAt`) len preto, aby prípadný
     // BUDÚCI optimistický zámok (design komentár, zamietnutý variant 1)
     // nevyžadoval ďalšiu migráciu — guard proti súbežnému prepisu je dnes

@@ -55,7 +55,7 @@ test("manažér vidí stav katalógu, vyhľadá variant a konzola je čistá", a
   // Prví dvaja (PREP-1/PREP-2) sú `out_of_stock` (nemenia "sellable"/
   // "missing" nižšie), zvyšných 5, všetkých 60 "E2E-PAGE-*", všetkých 5
   // "E2E-PR-*", oba "E2E-PREDAJNA-*" a OBA "E2E-PR-SPLIT/*" varianty sú
-  // `sellable` (posúvajú filter "sellable" 7→79 nižšie), "missing"(1) sa
+  // `sellable` (posúvajú filter "sellable" 3→75 nižšie), "missing"(1) sa
   // nemení ani jedným z nich.
   await expect(page.getByTestId("snapshot")).toContainText("Posledný import: prijatý");
   await expect(page.getByTestId("counts")).toContainText("Variantov v katalógu (vrátane chýbajúcich): 109");
@@ -83,8 +83,8 @@ test("filter podľa stavu zúži zoznam na predajné varianty", async ({ page })
   await page.getByLabel("Stav", { exact: true }).selectOption("sellable");
   await page.getByRole("button", { name: "Hľadať", exact: true }).click();
 
-  // 79 = 7 od issue 219 (variant "40237/L" má oba texty dostupnosti prázdne,
-  // čo znamená predvolenú dostupnosť Shoptetu — "Skladom", nie vypredané) +
+  // 75 = 3 z fixtúry (obchod riadený zásobou od 3. 12. 2026: predajné sú len
+  // varianty so zásobou > 0 — 4859/46, /58, /60; predtým 7 podľa issue 219) +
   // 2 sellable produkty issue 239's fixtúry ("E2E-PL-CHYBA"/"E2E-PL-OPRAVA")
   // + 1 sellable produkt issue 240's fixtúry ("E2E-SEARCH-1") + 60 sellable
   // produktov issue 337's fixtúry ("E2E-PAGE-001".."E2E-PAGE-060") + 5
@@ -96,13 +96,13 @@ test("filter podľa stavu zúži zoznam na predajné varianty", async ({ page })
   // "E2E-RL-NAVRH"/"E2E-RL-CUDZI" vypadli skôr — issue 387 E8 fixtúru
   // odstránilo, vtedajší súčet bol 75 — a 4 nové produkty (2 issue 398/401
   // + 2 issue 410) vyššie súčet zdvihli o 4, na 77; issue 399's 2 varianty
-  // ho zdvihli o ďalšie 2, na 79.)
-  await expect(page.getByTestId("total")).toHaveText("Nájdených: 79 (zobrazených prvých 50)");
-  await expect(page.getByTestId("variant-40237/M")).toBeVisible();
+  // ho zdvihli o ďalšie 2, na 79; stav riadený zásobou ho znížil o 4, na 75.)
+  await expect(page.getByTestId("total")).toHaveText("Nájdených: 75 (zobrazených prvých 50)");
+  await expect(page.getByTestId("variant-4859/46")).toBeVisible();
 });
 
 // Review final-wave-a, položka 6: `scripts/e2e-setup.ts` označí variant
-// "40287" priamo v databáze ako chýbajúci (presne jeden zo 7 "sellable").
+// "40287" priamo v databáze ako chýbajúci (vypredaný — zásoba -111).
 test("filter 'Chýbajúce' nájde presne označený variant a riadok ukazuje, odkedy chýba", async ({ page }) => {
   await page.goto("/?tab=catalog");
   await page.getByLabel("E-mail").fill("e2e@forestshop.sk");

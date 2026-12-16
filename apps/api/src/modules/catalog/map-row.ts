@@ -60,6 +60,11 @@ export interface VariantRecord {
   readonly availabilityOutOfStockText: string;
   readonly availabilityText: string;
   readonly productVisibility: string;
+  // Surový `variantVisibility` a poradie riadku v exporte — stavový zápis
+  // „Už sa nebude predávať" podľa nich vyberá jedinú viditeľnú veľkosť
+  // (rozhodnutie majiteľa 5. 12. 2026, `pickVisibleSaleEndedVariant`).
+  readonly variantVisibility: string;
+  readonly exportRow: number | null;
   readonly state: VariantState;
 }
 
@@ -124,7 +129,11 @@ function inStockRange(value: number): boolean {
 
 const AMOUNT_FIELDS = ["price", "standardPrice", "purchasePrice", "actionPrice"] as const;
 
-export function mapRow(row: Readonly<Record<string, string>>): {
+/** `exportRow` = poradie dátového riadku v exporte (1 = prvý), dopĺňa ingest. */
+export function mapRow(
+  row: Readonly<Record<string, string>>,
+  exportRow: number | null = null,
+): {
   readonly record: VariantRecord | null;
   readonly issues: readonly RowIssue[];
 } {
@@ -223,9 +232,6 @@ export function mapRow(row: Readonly<Record<string, string>>): {
   const inStockText = row["availabilityInStock"] ?? "";
   const outOfStockText = row["availabilityOutOfStock"] ?? "";
   const productVisibility = row["productVisibility"] ?? "";
-  // Nepretrváva vo `VariantRecord`/DB — ovplyvňuje LEN odvodenie `state` nižšie
-  // (rovnaká úvaha ako u `productVisibility`, ktorá sa ukladá, no `variantVisibility`
-  // samo o sebe nemá žiadneho ďalšieho konzumenta po importe).
   const variantVisibility = row["variantVisibility"] ?? "";
   const availability = { stock, inStockText, outOfStockText };
 
@@ -255,6 +261,8 @@ export function mapRow(row: Readonly<Record<string, string>>): {
       availabilityOutOfStockText: outOfStockText,
       availabilityText: effectiveAvailabilityText(availability),
       productVisibility,
+      variantVisibility,
+      exportRow,
       state: deriveVariantState({ ...availability, productVisibility, variantVisibility }),
     },
     issues,

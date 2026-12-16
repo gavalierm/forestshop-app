@@ -93,6 +93,19 @@ export async function insertTestVariantForProduct(
     // z CSV. Default null = živý variant, nemení žiadneho existujúceho
     // volajúceho (null aj undefined znamenajú „živý" rovnako).
     readonly missingSince?: Date | null;
+    // Stavový zápis z Párovania (3. 12. 2026) rozlišuje ukončené varianty a
+    // skrytý produkt — default ostáva predajný a viditeľný.
+    readonly state?: "sellable" | "out_of_stock" | "discontinued";
+    readonly productVisibility?: string;
+    // Výber jedinej viditeľnej veľkosti ukončeného produktu a tretia fáza
+    // stavového zápisu (rozhodnutie majiteľa 5. 12. 2026) — default ako
+    // viditeľný variant z importu so stĺpcom `export_row` (poradie 1) so
+    // „Skladom"; `exportRow: null` = variant ešte pred takým importom.
+    readonly variantVisibility?: string;
+    readonly exportRow?: number | null;
+    readonly availabilityInStockText?: string;
+    // Vyprázdnenie starého výslovného textu (rozhodnutie majiteľa 7. 12. 2026).
+    readonly availabilityOutOfStockText?: string;
   } = {},
 ): Promise<void> {
   const snapshotId = await insertTestSnapshot(db);
@@ -130,11 +143,13 @@ export async function insertTestVariantForProduct(
     percentVat: null,
     includingVat: null,
     stock: 5,
-    availabilityInStockText: "Skladom",
-    availabilityOutOfStockText: "Není skladem",
+    availabilityInStockText: options.availabilityInStockText ?? "Skladom",
+    availabilityOutOfStockText: options.availabilityOutOfStockText ?? "Není skladem",
     availabilityText: "Skladom",
-    productVisibility: "visible",
-    state: "sellable",
+    productVisibility: options.productVisibility ?? "visible",
+    variantVisibility: options.variantVisibility ?? "",
+    exportRow: options.exportRow === undefined ? 1 : options.exportRow,
+    state: options.state ?? "sellable",
     firstSeenAt: new Date("2026-01-01T00:00:00Z"),
     lastSeenAt: new Date("2026-01-01T00:00:00Z"),
     lastSeenSnapshotId: snapshotId,

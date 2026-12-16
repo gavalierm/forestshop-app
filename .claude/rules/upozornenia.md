@@ -428,3 +428,55 @@ paths:
   kartu obnoví, beh so známym skladom ju zatvorí (`autoResolveByDedupKey`). Odkaz
   `/?tab=pairing-review` („Nastaviť sklad dodávateľov"), štítky v `TYPE_LABELS`
   (Card aj ResolvedList), `LINK_LABELS` a Zod enum v `upozorneniaApi.ts`.
+- **DEVIATA pgEnum hodnota `velkost_vypnuta` (migrácia 0071, za `sklad_dodavatelov`
+  z 0070; `ADD VALUE` bez použitia v DDL — `database.md` issue 476 precedens;
+  v tej istej migrácii len `CREATE TABLE restock_manual_off_baseline` a
+  `ADD COLUMN` na `variant`: `manual_off_at`, `variant_visibility`,
+  `export_row`).** Karta „Veľkosť <kód> vypnutá,
+  hoci ju dodávateľ má — posúď" (rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí) vzniká VNÚTRI transakcie
+  katalógového importu (`restock/manual-off.ts`, volané z `catalog/ingest.ts`),
+  rovnaký vzor ako `vratenie` v importe objednávok. ZNOVA-OHLÁSITEĽNÁ (#268
+  rodina): dedupKey `velkost-vypnuta:<code>` na VARIANT, karta sa sama
+  zatvorí (`autoResolveByDedupKey`), keď variant znova prejde do `sellable`
+  alebo `discontinued`; jednorazové východisko pri prvom importe po nasadení
+  (`restock_manual_off_baseline`, `.claude/rules/supplier-stock.md`) zakladá
+  karty tou istou cestou;
+  ďalšie ručné vypnutie po vyriešení = nová karta. Odkaz vedie na stránku
+  dodávateľa. **„✓ Vybavené" na tejto karte (a LEN na nej) zruší značku
+  `variant.manual_off_at`** (rozhodnutie majiteľa 6. 12. 2026):
+  `resolveUpozornenie` v JEDNEJ transakcii s vybavením karty, kód z dedupKey
+  (`VELKOST_VYPNUTA_DEDUP_PREFIX`), len pri prechode z nevybavenej (opakované
+  vybavenie starej karty nezruší značku novšej). Zámky v poradí variant →
+  karta, rovnako ako katalógový import (inak deadlock s importom). Restock
+  veľkosť pri najbližšom behu zapne; ak má ostať vypnutá, karta ostane
+  otvorená. Text karty: „Ak sa má predávať, klikni Vybavené – Vypredané →
+  Skladom ju pri najbližšom behu zapne (alebo ju zapni v Shoptete, karta sa
+  potom sama zatvorí). Ak má ostať vypnutá, kartu nechaj otvorenú." „Vrátiť
+  medzi otvorené" (`returnUpozornenieToOpen`) značku späť NEnastaví — kým ju
+  ďalší pokles zásoby neoznačí znova, restock veľkosť smie zapnúť. Štítky vo webe na všetkých štyroch miestach naraz
+  (`TYPE_LABELS` Card aj ResolvedList, `LINK_LABELS`, `upozorneniaApi.ts` Zod enum).
+- **Iný ručný text dostupnosti (napr. „Do 3 dní") kartu NEzakladá
+  (rozhodnutie majiteľa 7. 12. 2026).** Restock aj stavový zápis z Párovania
+  ho nemenia, ohlásia ho v logu a v `job_run.detail`
+  (`customAvailabilityTextCodes`); zlyhané vyprázdnenie starého textu
+  Skladom / Momentálne vypredané pri restocku je len varovanie vo výsledku
+  behu (`warnings`), tiež bez karty.
+
+- **Dva sklady (16. 12. 2026):** karta `velkost_vypnuta` vzniká aj pre produkt so
+  značkou „Dodávateľ nemá skladom“, keď dodávateľ znova má (dedupKey
+  `produkt-nema:<produkt>`); „✓ Vybavené“ (na karte „✓ Vybavené, zrušiť značku“)
+  rozhodnutie Párovania vráti. Pri veľkosti zruší `manual_off_at` aj
+  `manual_off_synced_at` (`clearSizeMark`, to isté ako „Zrušiť značku“ v Párovaní).
+  Nový typ `predaj_skoncil_kusy` (dedupKey `predaj-skoncil-kusy:<produkt>`) zakladá
+  stavový zápis a sám ho zatvorí po doprodaní. Dokončenie po doprodaní
+  (`completedAfterSellOut`) sa určí podľa karty `predaj-skoncil-kusy:` (otvorenej
+  aj vybavenej) založenej po poslednej zmene rozhodnutia, nie podľa otvorenej
+  karty. Zmena aj zrušenie rozhodnutia z „Dodávateľ nemá skladom“ / „Predaj
+  skončil“ (`closeProductDecisionCards` v `upozornenia/service.ts`, volá ho zápis
+  rozhodnutia aj `revertPairingDecisionRow`) zatvorí karty
+  `produkt-nema:<produkt>` aj `predaj-skoncil-kusy:<produkt>`.
+  Typ `sklad_dodavatelov` nesie po novom aj dve karty katalógového importu
+  (bez odkazu): „Sklad dodávateľov je prázdny…“ (`zapis-stavov:sklad-dodavatelov-prazdny`,
+  `restock/manual-off.ts`) a „V sklade predajne sú staré hodnoty 999999…“
+  (`zapis-stavov:predajna-999999`, `sale-ended-shop-stock.ts`, prvých 20 kódov
+  a počet); obe zatvorí najbližší import bez problému.

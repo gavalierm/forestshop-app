@@ -97,7 +97,8 @@ describe("mapRow nad reálnymi riadkami fixtúry", () => {
       price: "14.62",
       currency: "EUR",
       stock: -111,
-      state: "sellable",
+      // Obchod riadený zásobou (3. 12. 2026): zásoba <= 0 → vypredané.
+      state: "out_of_stock",
     });
   });
 

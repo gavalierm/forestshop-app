@@ -33,7 +33,8 @@ describe("stavový zápis do Shoptetu pri viacerých skladoch", () => {
     if (user === undefined) throw new Error("testovací používateľ sa nepodarilo vložiť");
     await setStateWritebackEnabled(db, true, new Date("2026-12-01T00:00:00Z"));
     // Varianty (a s nimi starší prijatý snapshot s jediným `stock`) + rozhodnutie „Dodávateľ nemá skladom".
-    await insertTestVariantForProduct(db, "P1", "P1/S", { pairCode: "1" });
+    // Prázdne texty dostupnosti: test sleduje iba skladový stĺpec, nie vyprázdňovacie fázy.
+    await insertTestVariantForProduct(db, "P1", "P1/S", { pairCode: "1", availabilityInStockText: "", availabilityOutOfStockText: "" });
     await db.insert(pairingDecisions).values({
       productKey: "P1",
       status: "unavailable",
@@ -128,13 +129,14 @@ describe("stavový zápis do Shoptetu pri viacerých skladoch", () => {
       expect(await saveSupplierWarehouseName(db, "Dodávatelia", NOW)).toEqual({ ok: true, name: "Dodávatelia" });
       const result = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-12-16T11:50:00Z"));
 
-      expect(result.state).toEqual({ status: "ok", productCount: 1, rowCount: 1 });
+      expect(result.state).toEqual({ status: "ok", productCount: 1, rowCount: 1, customAvailabilityTextCodes: [] });
       const csvs = fixture.uploadedCsvs();
       expect(csvs).toHaveLength(1);
       const [header, row] = (csvs[0] ?? "").replace(/^\uFEFF/, "").split("\r\n");
-      expect(header).toBe("code;pairCode;productVisibility;stock:Dodávatelia;availabilityInStock;availabilityOutOfStock");
+      // Tvar riadku „Dodávateľ nemá skladom" podľa `shop-availability/states.ts`: IBA zásoba 0.
+      expect(header).toBe("code;pairCode;stock:Dodávatelia");
       expect(header?.split(";")).not.toContain("stock");
-      expect(row).toBe("P1/S;1;visible;0;Vypredané;Vypredané");
+      expect(row).toBe("P1/S;1;0");
 
       const cards = await openCards();
       expect(cards).toHaveLength(1);

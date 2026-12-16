@@ -28,7 +28,7 @@ import type { VariantState } from "./availability.js";
 // hodnotu na vylúčenie kandidátov priamo v SQL WHERE, aby literál nikdy
 // nerozišiel od tohto porovnávača.
 export const FEED_IN_STOCK = "in stock";
-const FEED_OUT_OF_STOCK = "out of stock";
+export const FEED_OUT_OF_STOCK = "out of stock";
 
 export type FeedComparisonResult = "match" | "mismatch" | "no_signal";
 

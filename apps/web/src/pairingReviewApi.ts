@@ -203,6 +203,36 @@ export async function savePairingVariantLink(productKey: string, code: string, u
   await readJson(response, "Uloženie linku sa nepodarilo");
 }
 
+// Ručné značky veľkostí (rozhodnutie majiteľa 16. 12. 2026): „Dodávateľ nemá"
+// a „Zrušiť značku" pre jednu veľkosť — `GET/POST /api/pairing-review/:productKey/sizes|size-mark`.
+const sizeMarkSchema = z.object({
+  code: z.string(),
+  sizeLabel: z.string().nullable(),
+  marked: z.boolean(),
+  markPending: z.boolean(),
+  markedInShoptet: z.boolean(),
+  saleEnded: z.boolean(),
+  stockByWarehouse: z.record(z.string(), z.number()).nullable(),
+  stock: z.number(),
+  productDecision: z.enum(["unavailable", "discontinued"]).nullable(),
+});
+export type PairingSizeMark = z.infer<typeof sizeMarkSchema>;
+const sizeMarksSchema = z.object({ sizes: z.array(sizeMarkSchema) });
+
+export async function fetchPairingSizeMarks(productKey: string): Promise<readonly PairingSizeMark[]> {
+  const response = await fetch(`/api/pairing-review/${encodeURIComponent(productKey)}/sizes`);
+  return sizeMarksSchema.parse(await readJson(response, "Zoznam veľkostí sa nepodarilo načítať")).sizes;
+}
+
+export async function sendPairingSizeMark(productKey: string, code: string, mark: "off" | "clear"): Promise<void> {
+  const response = await fetch(`/api/pairing-review/${encodeURIComponent(productKey)}/size-mark`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code, mark }),
+  });
+  await readJson(response, "Uloženie značky sa nepodarilo");
+}
+
 // issue 422 — "Živé ceny/dostupnosť" dodávateľa (lazy, na viditeľnosť karty/
 // otvorenie panelu). `null`/`null` = žiadne info (neznáma doména, sieťová
 // chyba, alebo ešte nenačítané) — TICHO, NIKDY sa nehádže: quiet-failure

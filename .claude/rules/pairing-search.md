@@ -486,6 +486,17 @@ vyradilo #311 aj jeho playbook súbor (návrh, sekcia 4); router v
 
 ## E7 — Stavový writeback (`shoptet-writeback/{csv,select-states,mark-state-synced,run-state-writeback,run-writeback-sequence,state-writeback-settings}.ts`)
 
+- **Tvar stavových riadkov sa 3. 12. 2026 zmenil (obchod riadený zásobou):** „Nie
+  je skladom" = IBA zásoba 0 bez textov a bez `productVisibility` (starý
+  výslovný Skladom / Momentálne vypredané sa vyprázdni, rozhodnutie majiteľa
+  7. 12. 2026), „Už sa nebude predávať" =
+  zásoba 0 + `availabilityOutOfStock` Predaj skončil + prázdne
+  `availabilityInStock` (vyprázdňovacia fáza s `applyEmptyValues`) + jediná viditeľná
+  veľkosť (tá viditeľná dnes, inak prvá v poradí exportu; rozhodnutie majiteľa
+  5. 12. 2026) + `detailOnly` len pri viditeľnom produkte, riadky s rôznymi
+  stĺpcami ako samostatné importy —
+  plné pravidlá `.claude/rules/shoptet-writeback.md`. Mapovanie starej appky
+  (`visible`/Vypredané, `detailOnly`/Predaj výrobku skončil) je historické.
 - **`variants.code` je v tejto appke DB PRIMÁRNY KĽÚČ (`schema-catalog.ts`)
   — starej appky's "dedup podľa code, first-wins" zákon je tu preto
   ŠTRUKTÚROVANE nedosiahnuteľná situácia pri korektnom volajúcom, nikdy

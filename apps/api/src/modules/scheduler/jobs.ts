@@ -434,6 +434,9 @@ export async function runObservedRestock(
   let result: RestockRunResult;
   try {
     result = await run(db, now);
+    // Zastavený restock (viac skladov, sklad dodávateľov nie je istý) nesmie
+    // v Plánovači vyzerať ako úspech — rovnako ako zastavený zápis stavov.
+    if (result.status === "stopped") throw new Error(result.reason);
   } catch (error) {
     await observe?.({ ok: false, error });
     throw error;

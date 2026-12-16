@@ -3,6 +3,7 @@ import type { Database } from "../../db/client.js";
 import { pairingCandidateSets, pairingDecisions, products, variants } from "../../db/schema.js";
 import { record } from "../audit/service.js";
 import { upsertProductSupplierLink, type UpsertExecutor } from "../orders/supplier-link-assignment.js";
+import { closeProductDecisionCards, revertPairingDecisionRow } from "../upozornenia/service.js";
 
 // issue 387 E6 — "Eshop → Párovanie": aplikácia ČLOVEKOVHO rozhodnutia.
 // Design komentár na tickete (issue 387 E6) — guard proti súbežnému prepisu
@@ -54,8 +55,9 @@ interface UpsertDecisionRowInput {
 // `pairing_decision` riadku + auditný záznam nesúci PREDOŠLÚ hodnotu (rovnaký
 // princíp ako `upsertProductSupplierLink`'s vlastný audit). `state_synced_at`
 // sa VŽDY nuluje — predošlý sync (ak nejaký existoval) sa týkal STARÉHO
-// stavu, E7 ho musí zistiť/odoslať odznova.
-async function upsertPairingDecisionRow(tx: UpsertExecutor, input: UpsertDecisionRowInput): Promise<void> {
+// stavu, E7 ho musí zistiť/odoslať odznova. Zmena z „Dodávateľ nemá skladom"
+// / „Predaj skončil" zatvorí karty produktu (`closeProductDecisionCards`).
+async function upsertPairingDecisionRow(tx: UpsertExecutor & Pick<Database, "update">, input: UpsertDecisionRowInput): Promise<void> {
   const [previous] = await tx
     .select({ status: pairingDecisions.status, url: pairingDecisions.url })
     .from(pairingDecisions)
@@ -80,10 +82,14 @@ async function upsertPairingDecisionRow(tx: UpsertExecutor, input: UpsertDecisio
         url: input.url,
         decidedBy: input.actorUserId,
         decidedAt: input.now,
+        // Posúva sa pri KAŽDOM uložení, aj rovnakého rozhodnutia: beh
+        // stavového zápisu podľa neho rozozná uloženie počas behu a produkt
+        // neoznačí ako zapísaný (`markStateSynced`, `updated_at <= now`).
         updatedAt: input.now,
         stateSyncedAt: null,
       },
     });
+  await closeProductDecisionCards(tx, { productKey: input.productKey, previousStatus: previous?.status ?? null, nextStatus: input.status, now: input.now });
 
   await record(tx, {
     at: input.now,
@@ -104,29 +110,7 @@ async function upsertPairingDecisionRow(tx: UpsertExecutor, input: UpsertDecisio
 export async function setPairingDecision(db: Database, input: SetPairingDecisionInput): Promise<SetPairingDecisionResult> {
   return db.transaction(async (tx) => {
     if (input.status === "revert") {
-      // Zámerne NEMAŽE odkaz v `product_supplier_link_override` (design
-      // komentár na tickete) — človek ho môže chcieť ponechať aj po
-      // vrátení rozhodnutia späť na "nezrevidované".
-      const [previous] = await tx
-        .select({ status: pairingDecisions.status, url: pairingDecisions.url })
-        .from(pairingDecisions)
-        .where(eq(pairingDecisions.productKey, input.productKey))
-        .limit(1);
-      // Idempotentné: "↩ Vrátiť" na produkte, čo už žiadne rozhodnutie nemá
-      // (dvojklik / zastaraná karta), je no-op ok, nikdy chyba — nič sa
-      // nezmenilo, takže sa ani nepíše audit záznam (rovnaký princíp ako
-      // "audit `entity` = to, čo sa REÁLNE mutuje", `.claude/rules/orders.md`).
-      if (previous === undefined) return "ok";
-
-      await tx.delete(pairingDecisions).where(eq(pairingDecisions.productKey, input.productKey));
-      await record(tx, {
-        at: input.now,
-        actorUserId: input.actorUserId,
-        action: "pairing_decision.reverted",
-        entity: "pairing_decision",
-        entityId: input.productKey,
-        data: { productKey: input.productKey, previousStatus: previous.status, previousUrl: previous.url },
-      });
+      await revertPairingDecisionRow(tx, input);
       return "ok";
     }
 
