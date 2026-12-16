@@ -13,6 +13,11 @@ export const WEB_FORESTSHOP = "https://www.forestshop.sk";
 // natvrdo na dvoch miestach).
 export const WEB_FORESTSHOP_LABEL = "www.forestshop.sk";
 
+// Stránka e-shopu „Moja objednávka": zákazník zadá číslo objednávky a e-mail a
+// Shoptet mu pošle odkaz na detail. Funguje aj bez registrácie. Priamy odkaz na
+// konkrétnu objednávku Shoptet dáva len do vlastných e-mailov, v exporte nie je.
+export const MOJA_OBJEDNAVKA_URL = `${WEB_FORESTSHOP}/moja-objednavka/`;
+
 // issue 379: majiteľ nahlásil, že telefón/e-mail/web sa v e-maile
 // opakujú — jeden zo zdrojov bola TÁTO textová verzia odkazu sama osebe:
 // `{{kontakt_email}}` v textovom móde vypisovala "eshop@forestshop.sk
@@ -26,6 +31,7 @@ export function globalContext(): Record<string, TemplateValue> {
     kontakt_email: { kind: "link", url: `mailto:${KONTAKT_EMAIL}`, label: KONTAKT_EMAIL, showUrlInText: false },
     kontakt_telefon: { kind: "link", url: `tel:${KONTAKT_TELEFON.replaceAll(" ", "")}`, label: KONTAKT_TELEFON, showUrlInText: false },
     web_forestshop: { kind: "link", url: WEB_FORESTSHOP, label: WEB_FORESTSHOP_LABEL, showUrlInText: false },
+    odkaz_objednavky: { kind: "link", url: MOJA_OBJEDNAVKA_URL, label: MOJA_OBJEDNAVKA_URL },
   };
 }
 

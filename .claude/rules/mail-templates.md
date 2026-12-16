@@ -15,7 +15,12 @@ paths:
   16. 12. 2026: odpoveď bez neho nevie priradiť). Stráži to `registry.test.ts`.
   Zmena pôvodného znenia v kóde sa NEDOSTANE do šablóny, ktorú majiteľ upravil
   (riadok v `mail_template`). Pred zmenou over na PROD, ktoré sú upravené, a
-  doplň ich migráciou (vzor `0069`).
+  doplň ich migráciou (vzor `0069`, `0072`).
+- **Každý e-mail zákazníkovi má odkaz `{{odkaz_objednavky}}` na
+  `forestshop.sk/moja-objednavka/`** (majiteľ 16. 12. 2026; funguje bez
+  registrácie: číslo objednávky + e-mail). Priamy odkaz na konkrétnu objednávku
+  Shoptet dáva iba do svojich e-mailov (`#ORDER_STOREFRONT_DETAIL_BUTTON#`),
+  v exporte nie je. `renderEditedBody` túto jednu adresu nechá klikaciu.
 - **Pôvodné znenie žije V KÓDE (`registry.ts`), nikdy sa nekopíruje do
   databázy.** Riadok v `mail_template` existuje LEN pre šablónu, ktorú majiteľ
   naozaj zmenil; `resolveTemplate` vracia `riadok ?? defaultText`. Vďaka tomu

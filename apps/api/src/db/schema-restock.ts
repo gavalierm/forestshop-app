@@ -12,8 +12,9 @@ export const restockSettings = pgTable("restock_settings", {
 // Jednorazová východisková značka ručne vypnutých veľkostí
 // (`applyManualOffBaseline` v `restock/manual-off.ts`). Veľkosti vypnuté PRED
 // nasadením značky nemajú pokles zásoby, ktorý by import zachytil — preto ich
-// PRVÝ prijatý katalógový import po nasadení označí raz podľa stavu (už nad
-// novým odvodením zo zásoby). Riadok `id = 'default'` = východisko je hotové;
+// PRVÝ prijatý katalógový import po ZAPNUTÍ automatiky označí raz podľa stavu
+// (už nad novým odvodením zo zásoby). Riadok `id = 'default'` (jeden sklad) alebo
+// `'warehouse'` (viac skladov) = východisko je hotové;
 // vkladá ho ten istý import vo svojej transakcii (`ON CONFLICT DO NOTHING` →
 // riadok vloží a východisko spraví len prvý import; rollback importu vráti oboje).
 export const restockManualOffBaseline = pgTable("restock_manual_off_baseline", {
@@ -30,7 +31,7 @@ export const restockEvents = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     // Okamih POTVRDENÉHO zápisu do Shoptetu (`restock/run.ts`) — podľa neho
     // katalógový import rozozná export stiahnutý pred zápisom
-    // (`restock/manual-off.ts`'s `findStockDrops`).
+    // (`restock/manual-off.ts`'s `findStockChanges`).
     at: timestamp("at", { withTimezone: true }).notNull(),
     variantCode: text("variant_code").notNull(),
     pairCode: text("pair_code"),

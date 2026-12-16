@@ -505,6 +505,13 @@
       "when": 1797421897461,
       "tag": "0071_perpetual_dreadnoughts",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797438170979,
+      "tag": "0072_order_link_in_alternative_mail",
+      "breakpoints": true
     }
   ]
 }
