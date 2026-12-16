@@ -250,4 +250,40 @@ describe("stavový zápis do Shoptetu pri viacerých skladoch", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  it(
+    "zoznam produktov sa dlho nepodarilo stiahnuť (posledná kontrola staršia než 3 hodiny): žiadny zápis",
+    async () => {
+      expect(await saveSupplierWarehouseName(db, "Dodávatelia", NOW)).toEqual({ ok: true, name: "Dodávatelia" });
+
+      // Posledná kontrola exportu bola o 10:20; o 13:50 je stará 3,5 hodiny.
+      const result = await runShoptetWritebackSequence(db, fixtureConfig(), new Date("2026-12-16T13:50:00Z"));
+
+      expect(result.state.status).toBe("stopped");
+      expect(fixture.uploadedCsvs()).toEqual([]);
+      const cards = await openCards();
+      expect(cards[0]?.details).toContain("nepodarilo stiahnuť");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "znova stiahnutý starší export s rovnakými skladmi zápis nezastaví",
+    async () => {
+      expect(await saveSupplierWarehouseName(db, "Dodávatelia", NOW)).toEqual({ ok: true, name: "Dodávatelia" });
+      await insertTestSnapshot(db, {
+        fetchedAt: new Date("2026-12-16T09:00:00Z"),
+        lastConfirmedAt: new Date("2026-12-16T10:45:00Z"),
+        columns: ["code", "stock:Predajňa Poprad", "stock:Dodávatelia"],
+        stockWarehouses: ["Dodávatelia", "Predajňa Poprad"],
+      });
+
+      const result = await runShoptetWritebackSequence(db, fixtureConfig(), NOW);
+
+      expect(result.state).toMatchObject({ status: "ok" });
+      const [header] = (fixture.uploadedCsvs()[0] ?? "").replace(/^\uFEFF/, "").split("\r\n");
+      expect(header?.split(";")).toContain("stock:Dodávatelia");
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
