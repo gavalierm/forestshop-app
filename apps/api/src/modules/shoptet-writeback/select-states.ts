@@ -70,6 +70,7 @@ const DETAIL_ONLY_SOURCE_VISIBILITIES: readonly string[] = ["visible", "detailOn
 interface DecisionVariant {
   readonly productKey: string;
   readonly status: StateWritebackStatus;
+  readonly decisionUpdatedAt: Date;
   readonly code: string;
   readonly name: string;
   readonly sizeLabel: string | null;
@@ -163,6 +164,7 @@ export async function selectChangedStateDecisions(db: Database, stockColumn: Sta
       availabilityOutOfStockText: variants.availabilityOutOfStockText,
       status: pairingDecisions.status,
       productKey: pairingDecisions.productKey,
+      decisionUpdatedAt: pairingDecisions.updatedAt,
     })
     .from(pairingDecisions)
     .innerJoin(variants, eq(variants.productKey, pairingDecisions.productKey))
@@ -210,6 +212,7 @@ export async function selectChangedStateDecisions(db: Database, stockColumn: Sta
         pendingSaleEnded.push({
           productKey,
           productName: first.name,
+          decisionUpdatedAt: first.decisionUpdatedAt,
           sizes: withPieces.map((v) => ({ label: v.sizeLabel ?? v.code, pieces: shopPiecesOrUnknown(v.stockByWarehouse, supplierWarehouse) })),
         });
         const write = availabilityWrite("sold_out");

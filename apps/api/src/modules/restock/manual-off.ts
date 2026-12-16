@@ -41,7 +41,7 @@
 // nikto nezachytí) rieši jednorazové východisko `applyManualOffBaseline` —
 // až pri zapnutej automatike, pri viacerých skladoch až nad nastaveným a
 // vyplneným skladom dodávateľov;
-// kým neprebehne, automatika pri viacerých skladoch nebeží (`restock/run.ts`).
+// kým neprebehne, automatika nebeží (`restock/run.ts`).
 //
 // Beží VNÚTRI transakcie katalógového importu (`catalog/ingest.ts`), takže
 // značka aj karta vzniknú alebo zaniknú spolu s importom.
@@ -104,12 +104,12 @@ const WAREHOUSE_BASELINE_ID = "warehouse";
 
 export const SUPPLIER_WAREHOUSE_EMPTY_DEDUP_KEY = "zapis-stavov:sklad-dodavatelov-prazdny";
 
-/** Východisko ručných vypnutí pri viacerých skladoch už prebehlo — až potom smie bežať automatika (`restock/run.ts`). */
-export async function isWarehouseBaselineDone(db: Pick<Database, "select">): Promise<boolean> {
+/** Východisko ručných vypnutí pri jednom sklade (`total`) alebo viacerých skladoch (`warehouse`) už prebehlo — až potom smie bežať automatika (`restock/run.ts`). */
+export async function isManualOffBaselineDone(db: Pick<Database, "select">, kind: "total" | "warehouse"): Promise<boolean> {
   const [row] = await db
     .select({ id: restockManualOffBaseline.id })
     .from(restockManualOffBaseline)
-    .where(eq(restockManualOffBaseline.id, WAREHOUSE_BASELINE_ID));
+    .where(eq(restockManualOffBaseline.id, kind === "total" ? BASELINE_ID : WAREHOUSE_BASELINE_ID));
   return row !== undefined;
 }
 
@@ -377,7 +377,7 @@ function markWrittenBeforeImport(importStartedAt: Date): SQL {
  * nový sklad s nulami by označil všetko, nenastavený by východisko spotreboval
  * naprázdno. Prázdny sklad = karta „Sklad dodávateľov je prázdny" (zatvorí sa
  * sama, keď sklad prestane byť prázdny); automatika pri viacerých skladoch
- * dovtedy nebeží (`isWarehouseBaselineDone`). Prázdny sklad aj po východisku
+ * dovtedy nebeží (`isManualOffBaselineDone`). Prázdny sklad aj po východisku
  * riadok `warehouse` zmaže: automatika sa zastaví a po vyplnení sa východisko
  * spraví znova (ručné vypnutia počas prázdneho skladu import nezachytí). Inak
  * sa spúšťa najviac raz, takže veľkosť, ktorej značku operátor zrušil, už

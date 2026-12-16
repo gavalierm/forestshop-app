@@ -319,7 +319,7 @@ export function PairingReviewCard({
                     onSessionExpired={onSessionExpired}
                   />
                   {/* Ručné značky veľkostí aj pri rozdelenom produkte. */}
-                  {item.variantCount > 1 && <PairingReviewSizeMarks productKey={item.productKey} onSessionExpired={onSessionExpired} />}
+                  {item.variantCount > 1 && <PairingReviewSizeMarks productKey={item.productKey} decisionStatus={item.decision?.status ?? null} onSessionExpired={onSessionExpired} />}
                 </>
               )}
             </>
@@ -412,7 +412,7 @@ export function PairingReviewCard({
                   )}
 
                   {/* Ručné značky veľkostí (rozhodnutie majiteľa 16. 12. 2026). */}
-                  {item.variantCount > 1 && !panelOpen && <PairingReviewSizeMarks productKey={item.productKey} onSessionExpired={onSessionExpired} />}
+                  {item.variantCount > 1 && !panelOpen && <PairingReviewSizeMarks productKey={item.productKey} decisionStatus={item.decision?.status ?? null} onSessionExpired={onSessionExpired} />}
 
                   {/* issue 398 — posledná podoba starej appky: KOLEKTÍVNY riadok
                       všetkých možností priamo na karte, žiadny "✗ Zlé" medzikrok. */}

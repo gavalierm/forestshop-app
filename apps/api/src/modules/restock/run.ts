@@ -29,7 +29,7 @@ import {
   RESTOCK_RUN_LOCK_KEY,
   RESTOCK_SETTINGS_ID,
 } from "./constants.js";
-import { isWarehouseBaselineDone } from "./manual-off.js";
+import { isManualOffBaselineDone } from "./manual-off.js";
 import { automatedCodes, selectRestockCandidates, type RestockCandidate } from "./queries.js";
 import { raiseMarkedSupplierHasCards, selectSwitchOffCandidates } from "./switch-off.js";
 
@@ -87,6 +87,8 @@ export async function runRestock(options: RunRestockOptions): Promise<RestockRun
   }
 }
 
+const BASELINE_PENDING =
+  "Automatika nebeží: čaká sa na prvý import po zapnutí automatiky. Pri ňom si appka zapamätá veľkosti, ktoré sú teraz vypnuté, a tie potom nezapne.";
 const WAREHOUSE_BASELINE_PENDING =
   "Automatika pri viacerých skladoch nebeží, kým appka nespraví východisko ručných vypnutí: sklad dodávateľov musí byť nastavený a vyplnený (1000 pri predávaných veľkostiach, 0 pri vypnutých) a import zoznamu produktov ho musí prečítať. Pozri kartu „Sklad dodávateľov je prázdny“ v Upozorneniach.";
 
@@ -110,10 +112,14 @@ async function runRestockWriteLocked(options: RunRestockOptions): Promise<Restoc
   // jedného skladu, ako doteraz).
   const stockColumn = await resolveStateStockColumn(db, now);
   const column = stockColumn.ok ? stockColumn.column : "stock";
-  // Viac skladov: bez východiska ručných vypnutí (`restock/manual-off.ts`) by
-  // automatika zapla veľkosti vypnuté pred pridaním skladu — nebeží vôbec.
-  if (stockColumn.ok && stockColumn.column !== "stock" && !(await isWarehouseBaselineDone(db))) {
-    return { status: "stopped", reason: WAREHOUSE_BASELINE_PENDING };
+  // Bez východiska ručných vypnutí (`restock/manual-off.ts`, prvý import po
+  // zapnutí automatiky) by automatika zapla veľkosti vypnuté pred jej zapnutím
+  // (viac skladov: pred pridaním skladu) — nebeží vôbec a nič nezapíše.
+  if (stockColumn.ok) {
+    const singleWarehouse = stockColumn.column === "stock";
+    if (!(await isManualOffBaselineDone(db, singleWarehouse ? "total" : "warehouse"))) {
+      return { status: "stopped", reason: singleWarehouse ? BASELINE_PENDING : WAREHOUSE_BASELINE_PENDING };
+    }
   }
 
   // Ručná značka má prednosť: veľkosti a produkty so značkou, ktoré dodávateľ

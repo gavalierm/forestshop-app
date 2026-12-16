@@ -27,9 +27,12 @@ export interface UpsertUpozornenieInput {
   // Karta, ktorú človek vybavil, sa so zhodným obsahom (`details`) nezakladá
   // znova — len karty obnovované pri každom behe, ktoré inak nemajú kedy
   // „pominúť“ (kusy v predajni, prázdny sklad dodávateľov, staré 999999).
-  // Zmenený obsah kartu založí znova. Predvolene vypnuté (ostatné typy sa
+  // Zmenený obsah kartu založí znova. `{ since }` = preskočí sa len karta
+  // založená v tom okamihu alebo neskôr (karta „kusy v predajni“: od
+  // posledného uloženia rozhodnutia, nové obdobie rozhodnutia ju založí
+  // znova); `true` = bez časovej hranice. Predvolene vypnuté (ostatné typy sa
   // zakladajú znova vždy).
-  readonly skipIfResolvedSame?: boolean;
+  readonly skipIfResolvedSame?: true | { readonly since: Date };
   readonly now: Date;
 }
 
@@ -60,16 +63,32 @@ export interface UpozornenieWriteResult {
 // vždy nový riadok, presne ako predtým.
 export async function upsertUpozornenie(db: UpozornenieExecutor, input: UpsertUpozornenieInput): Promise<UpozornenieWriteResult> {
   const dedupKey = input.dedupKey ?? null;
-  if (input.skipIfResolvedSame === true && dedupKey !== null) {
+  if (input.skipIfResolvedSame !== undefined && dedupKey !== null) {
     // Posledná karta s týmto kľúčom: vybavená človekom (`resolvedByUserId`,
-    // nie systémom) so zhodným obsahom = nič nové. Otvorená karta sa obnoví ako vždy.
+    // nie systémom) so zhodným obsahom, založená od `since` = nič nové.
+    // Otvorená karta sa obnoví ako vždy.
+    const since = input.skipIfResolvedSame === true ? null : input.skipIfResolvedSame.since;
     const [last] = await db
-      .select({ id: upozornenie.id, details: upozornenie.details, resolvedAt: upozornenie.resolvedAt, resolvedByUserId: upozornenie.resolvedByUserId })
+      .select({
+        id: upozornenie.id,
+        details: upozornenie.details,
+        createdAt: upozornenie.createdAt,
+        resolvedAt: upozornenie.resolvedAt,
+        resolvedByUserId: upozornenie.resolvedByUserId,
+      })
       .from(upozornenie)
       .where(eq(upozornenie.dedupKey, dedupKey))
       .orderBy(desc(upozornenie.createdAt))
       .limit(1);
-    if (last !== undefined && last.resolvedAt !== null && last.resolvedByUserId !== null && last.details === (input.details ?? "")) return { id: last.id };
+    if (
+      last !== undefined &&
+      last.resolvedAt !== null &&
+      last.resolvedByUserId !== null &&
+      last.details === (input.details ?? "") &&
+      (since === null || last.createdAt >= since)
+    ) {
+      return { id: last.id };
+    }
   }
   const [row] = await db
     .insert(upozornenie)

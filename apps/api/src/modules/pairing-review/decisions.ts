@@ -1,4 +1,4 @@
-import { count, eq, sql } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { pairingCandidateSets, pairingDecisions, products, variants } from "../../db/schema.js";
 import { record } from "../audit/service.js";
@@ -82,11 +82,10 @@ async function upsertPairingDecisionRow(tx: UpsertExecutor & Pick<Database, "upd
         url: input.url,
         decidedBy: input.actorUserId,
         decidedAt: input.now,
-        // Opakované uloženie toho istého rozhodnutia (rovnaký stav aj odkaz)
-        // `updatedAt` neposunie: označuje poslednú ZMENU rozhodnutia, od ktorej
-        // `completeSaleEndedShopStockCards` hľadá kartu čakania na doprodanie.
-        // `stateSyncedAt: null` stavový zápis aj tak zopakuje.
-        updatedAt: sql`case when ${pairingDecisions.status} = excluded.status and ${pairingDecisions.url} is not distinct from excluded.url then ${pairingDecisions.updatedAt} else excluded.updated_at end`,
+        // Posúva sa pri KAŽDOM uložení, aj rovnakého rozhodnutia: beh
+        // stavového zápisu podľa neho rozozná uloženie počas behu a produkt
+        // neoznačí ako zapísaný (`markStateSynced`, `updated_at <= now`).
+        updatedAt: input.now,
         stateSyncedAt: null,
       },
     });

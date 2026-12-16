@@ -1,4 +1,4 @@
-import { useCallback, useState, type JSX } from "react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { fetchPairingSizeMarks, PairingReviewUnauthorizedError, sendPairingSizeMark, type PairingSizeMark } from "../pairingReviewApi.js";
 import { useStaleResponseGuard } from "../useStaleResponseGuard.js";
 
@@ -16,21 +16,24 @@ function stockText(size: PairingSizeMark): string {
 }
 
 // Veľkosť produktu s rozhodnutím Párovania automatika nemení — riadi ju rozhodnutie.
-const DECISION_TEXT = { unavailable: "Dodávateľ nemá skladom", discontinued: "Predaj skončil" } as const;
+const DECISION_TEXT = { unavailable: "📦 Riadi rozhodnutie produktu „Dodávateľ nemá skladom“", discontinued: "🚫 Riadi rozhodnutie produktu „Predaj skončil“" } as const;
 
 function statusText(size: PairingSizeMark): string {
   if (size.saleEnded) return "🚫 Predaj skončil";
   if (size.markPending) return "✋ Dodávateľ nemá (čaká na zápis do Shoptetu)";
   if (size.marked) return size.markedInShoptet ? "✋ Vypnutá v Shoptete" : "✋ Dodávateľ nemá";
-  if (size.productDecision !== null) return `riadi rozhodnutie produktu „${DECISION_TEXT[size.productDecision]}“`;
+  if (size.productDecision !== null) return DECISION_TEXT[size.productDecision];
   return "automatika";
 }
 
 export function PairingReviewSizeMarks({
   productKey,
+  decisionStatus,
   onSessionExpired,
 }: {
   readonly productKey: string;
+  /** Rozhodnutie produktu v Párovaní — pri jeho zmene sa otvorený zoznam načíta znova. */
+  readonly decisionStatus: string | null;
   readonly onSessionExpired: () => void;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
@@ -61,6 +64,14 @@ export function PairingReviewSizeMarks({
         if (guard.isLatest(seq)) handleError(err, "Zoznam veľkostí sa nepodarilo načítať.");
       });
   }, [productKey, handleError]);
+
+  // Zmena rozhodnutia produktu mení, kto veľkosti riadi: otvorený zoznam sa načíta znova.
+  const shownDecision = useRef(decisionStatus);
+  useEffect(() => {
+    if (shownDecision.current === decisionStatus) return;
+    shownDecision.current = decisionStatus;
+    if (open) load();
+  }, [decisionStatus, open, load]);
 
   const toggle = useCallback(() => {
     if (open) {
@@ -104,34 +115,35 @@ export function PairingReviewSizeMarks({
                 <li key={size.code} data-testid={`pairing-review-size-${size.code}`}>
                   <strong>{size.sizeLabel ?? size.code}</strong> <span className="muted">{stockText(size)}</span> ·{" "}
                   <span data-testid={`pairing-review-size-status-${size.code}`}>{statusText(size)}</span>{" "}
-                  {!size.saleEnded &&
-                    (size.marked ? (
-                      <button
-                        type="button"
-                        className="btn ghost sm"
-                        disabled={busy}
-                        onClick={() => {
-                          mark(size.code, "clear");
-                        }}
-                        title="Veľkosť znova riadi automatika: keď dodávateľ má, zapne ju"
-                        data-testid={`pairing-review-size-clear-${size.code}`}
-                      >
-                        Zrušiť značku
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn warn sm"
-                        disabled={busy}
-                        onClick={() => {
-                          mark(size.code, "off");
-                        }}
-                        title="Najbližší zápis do Shoptetu dá tejto veľkosti 0 v sklade dodávateľov. Automatika ju potom nezapne, kým značku nezrušíš."
-                        data-testid={`pairing-review-size-off-${size.code}`}
-                      >
-                        Dodávateľ nemá
-                      </button>
-                    ))}
+                  {/* Veľkosť, ktorú riadi rozhodnutie produktu, automatike vráti až zrušenie rozhodnutia — „Zrušiť značku“ sa neukazuje. */}
+                  {!size.saleEnded && size.marked && size.productDecision === null && (
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      disabled={busy}
+                      onClick={() => {
+                        mark(size.code, "clear");
+                      }}
+                      title="Veľkosť znova riadi automatika: keď dodávateľ má, zapne ju"
+                      data-testid={`pairing-review-size-clear-${size.code}`}
+                    >
+                      Zrušiť značku
+                    </button>
+                  )}
+                  {!size.saleEnded && !size.marked && (
+                    <button
+                      type="button"
+                      className="btn warn sm"
+                      disabled={busy}
+                      onClick={() => {
+                        mark(size.code, "off");
+                      }}
+                      title="Najbližší zápis do Shoptetu dá tejto veľkosti 0 v sklade dodávateľov. Automatika ju potom nezapne, kým značku nezrušíš."
+                      data-testid={`pairing-review-size-off-${size.code}`}
+                    >
+                      Dodávateľ nemá
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

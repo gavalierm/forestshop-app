@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { pairingDecisions, upozornenie, variants } from "../../db/schema.js";
 import { autoResolveByDedupKey, SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX, upsertUpozornenie, type UpozornenieExecutor } from "../upozornenia/service.js";
@@ -14,6 +14,8 @@ import { autoResolveByDedupKey, SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX, upsertUpozor
 export interface SaleEndedShopStock {
   readonly productKey: string;
   readonly productName: string;
+  /** Posledné uloženie rozhodnutia (`pairing_decision.updated_at`) — od neho sa karta počíta znova. */
+  readonly decisionUpdatedAt: Date;
   /** `pieces` `null` = kusy v predajni neznáme (stará hodnota 999999, `SHOP_LEGACY_STOCK_MIN`). */
   readonly sizes: readonly { readonly label: string; readonly pieces: number | null }[];
 }
@@ -79,8 +81,10 @@ export async function syncShopLegacyStockCard(
   return codes;
 }
 
-/** Karta „Na predajni sú evidované kusy, over to" (obnoví sa pri každom behu; vybavenú človekom
- * založí znova len zmena veľkostí alebo kusov, `skipIfResolvedSame`). */
+/** Karta „Na predajni sú evidované kusy, over to" (obnoví sa pri každom behu). Vybavenú človekom
+ * po poslednom uložení rozhodnutia založí znova len zmena veľkostí alebo kusov
+ * (`skipIfResolvedSame`); nové obdobie rozhodnutia (napr. Zrušiť značku a znova
+ * Predaj skončil) ju založí vždy. */
 export async function raiseSaleEndedShopStockCards(db: Database, pending: readonly SaleEndedShopStock[], now: Date): Promise<void> {
   for (const product of pending) {
     const sizes = product.sizes.map((s) => `${s.label}: ${s.pieces === null ? "kusy v predajni neznáme" : `${String(s.pieces)} ks`}`).join(", ");
@@ -95,7 +99,7 @@ export async function raiseSaleEndedShopStockCards(db: Database, pending: readon
       ].join("\n"),
       link: "/?tab=pairing-review",
       dedupKey: `${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX}${product.productKey}`,
-      skipIfResolvedSame: true,
+      skipIfResolvedSame: { since: product.decisionUpdatedAt },
       now,
     });
   }
@@ -104,9 +108,14 @@ export async function raiseSaleEndedShopStockCards(db: Database, pending: readon
 /**
  * Po označení \`productKeys\` ako zapísaných: produkty, ktorým Predaj skončil
  * čakal na doprodanie, a teda sa dokončil až teraz (do logu a výsledku behu).
- * Čakanie dokladá karta „kusy v predajni" (otvorená aj už vybavená) založená po
- * poslednej zmene rozhodnutia — nezávisí od toho, či ju niekto medzitým
- * vybavil. Otvorenú kartu zatvorí s poznámkou „dokončené po doprodaní".
+ * Čakanie dokladá karta „kusy v predajni":
+ *  - OTVORENÁ karta bez ohľadu na čas vzniku — vždy patrí k aktuálnemu
+ *    rozhodnutiu, lebo karty predchádzajúceho obdobia zatvorí zmena alebo
+ *    zrušenie rozhodnutia (`closeProductDecisionCards`); opakované uloženie
+ *    toho istého rozhodnutia (posunie `updated_at`) ju tak neskryje;
+ *  - vybavená karta založená po poslednom uložení rozhodnutia — dokončenie sa
+ *    zaloguje, aj keď kartu niekto medzitým vybavil.
+ * Otvorenú kartu zatvorí s poznámkou „dokončené po doprodaní".
  */
 export async function completeSaleEndedShopStockCards(db: Database, productKeys: readonly string[], now: Date): Promise<readonly string[]> {
   if (productKeys.length === 0) return [];
@@ -117,7 +126,7 @@ export async function completeSaleEndedShopStockCards(db: Database, productKeys:
       upozornenie,
       and(
         eq(upozornenie.dedupKey, sql`${SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX} || ${pairingDecisions.productKey}`),
-        gte(upozornenie.createdAt, pairingDecisions.updatedAt),
+        or(isNull(upozornenie.resolvedAt), gte(upozornenie.createdAt, pairingDecisions.updatedAt)),
       ),
     )
     .where(and(inArray(pairingDecisions.productKey, [...productKeys]), eq(pairingDecisions.status, "discontinued")));

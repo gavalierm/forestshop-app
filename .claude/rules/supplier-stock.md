@@ -188,10 +188,10 @@ paths:
   prázdny…“ (dedupKey `zapis-stavov:sklad-dodavatelov-prazdny`, zatvorí sa
   sama). Prázdny sklad aj neskôr po východisku: poklesy sa neoznačia a riadok
   `warehouse` sa zmaže, takže po vyplnení sa východisko spraví znova. Kým
-  riadok `warehouse` neexistuje, restock pri viacerých skladoch
-  vráti `stopped` s dôvodom a nič nezapíše (`isWarehouseBaselineDone`);
-  testy, ktoré púšťajú restock pri dvoch skladoch bez importu, riadok vkladajú
-  samy. **Súbeh so stavovým zápisom:** restock drží `STOCK_WRITE_LOCK_KEY`
+  riadok východiska neexistuje (`default` pri jednom sklade, `warehouse` pri
+  viacerých), restock vráti `stopped` s dôvodom a nič nezapíše
+  (`isManualOffBaselineDone`, recenzia 4); testy, ktoré púšťajú restock bez
+  importu pri zapnutej automatike, riadok vkladajú samy. **Súbeh so stavovým zápisom:** restock drží `STOCK_WRITE_LOCK_KEY`
   (`withStockWriteLock`) od výberu po zápis do DB a tesne pred nahraním znova
   vyradí kódy mimo `automationScope` (`automatedCodes`: značka veľkosti alebo
   rozhodnutie Párovania z tlačidla medzi výberom a nahraním). Starý výslovný
