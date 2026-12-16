@@ -25,7 +25,8 @@ paths:
   sám nestačí.
 - **Predobjednávka je od issue 526 tiež vstupom do prepnutia, ale kotví sa na
   `state='sellable'` + TEXTE, nie na novom stave.** Shoptet text „Predobjednávka"
-  necháva `deriveVariantState` na `sellable` (zákazník ho smie objednať), takže
+  nemá v `deriveVariantState` vlastnú vetvu (od 3. 12. 2026 rozhoduje zásoba —
+  so zásobou > 0 je `sellable`, pri nule ho vezme vypredaná vetva), takže
   katalóg / feed-cross-check / pairing / vyhľadávanie ho vidia presne ako
   doteraz — vedome sa NEZAVIEDLA nová `variant_state` enum hodnota (bola by to
   migrácia + owner-viditeľná prekvalifikácia naprieč všetkými konzumentmi
@@ -37,9 +38,18 @@ paths:
   interpretáciou textu. Kotva `state='sellable'` dáva ochrany zadarmo:
   jednotlivo vypnutá predobjednávková veľkosť je už `discontinued` (`availability.ts`
   kontroluje vypnutie PRED textom) a `detailOnly` predobjednávku vylúči existujúci
-  `product_visibility='visible'` filter — netreba nič duplikovať. Idempotencia
-  platí rovnako ako pri vypredaných: po prepnutí na „Skladom" je text „Skladom"
-  → LIKE nesedí → variant prestane byť kandidátom. **Feed-guard (issue 226) sa
+  `product_visibility='visible'` filter — netreba nič duplikovať. **Idempotencia
+  predobjednávky:** predtým restock prepísal text na „Skladom" → LIKE prestal
+  sedieť. Od rozhodnutia majiteľa 7. 12. 2026 je „predáva sa" zásoba 999999 a
+  PRÁZDNE polia, preto restock pri kandidátovi s `reason` "preorder" po
+  potvrdenom zápise zásoby VYPRÁZDNI každé pole s predobjednávkovým textom
+  (`PREORDER_MARKERS`, `availabilityInStock` aj `availabilityOutOfStock`) tým
+  istým vyprázdňovacím importom ako starý Skladom / Momentálne vypredané
+  (`restockTextCleanup` v `restock/run.ts`). Predobjednávka teda nie je „iný
+  ručný text" (ten ostáva a len sa ohlási). Ďalší katalógový import prečíta
+  prázdne pole → predvolený text → LIKE nesedí → kandidátom prestane byť. Keď
+  vyprázdnenie zlyhá, je to varovanie vo výsledku behu a variant ostáva
+  kandidátom, takže ďalší beh vyprázdnenie zopakuje (idempotentné). **Feed-guard (issue 226) sa
   na predobjednávku NEAPLIKUJE** (na rozdiel od vypredanej vetvy, kde feed
   „in stock" je rozpor s naším `out_of_stock`): predobjednávka je `sellable`,
   takže feed „in stock" je ZHODA (`compareStateToFeed`), nie rozpor — vylúčiť na
@@ -88,8 +98,116 @@ paths:
   rozhoduje človek) — nikdy sa nevyhlási `available` na takomto rozpore. Prvý
   výskyt takého prvku v dokumente patrí hlavnému produktu — rovnaká trieda sa
   môže opakovať aj pri súvisiacich produktoch nižšie na stránke.
-- **Obe polia dostupnosti sa do Shoptetu zapisujú NARAZ, ale `stock` sa
-  nezapisuje VÔBEC (issue 219).** Shoptet zobrazuje `availabilityOutOfStock`,
+- **Od 3. 12. 2026 (obchod riadený zásobou) zapisuje restock kanonický riadok
+  „predáva sa": IBA `code;pairCode;stock` = `999999`** (`availabilityWrite("selling")`
+  zo `shop-availability/states.ts`, `buildRestockCsv`). Bez zásoby > 0 sa
+  produkt kúpiť nedá. **Texty dostupnosti sa nezapisujú (rozhodnutie majiteľa
+  7. 12. 2026):** obchod má predvolené texty v globálnom nastavení a výslovný
+  text v poli riadka ho prepisuje — appka „Skladom" ani „Momentálne vypredané"
+  nikdy nezapíše. Po POTVRDENOM hlavnom importe (a zázname `restock_event` +
+  `variants.stock`) vyprázdni starý výslovný text PRESNE „Skladom" /
+  „Momentálne vypredané" v poliach zapnutých riadkov samostatnými importmi
+  `code;availabilityInStock` a `code;availabilityOutOfStock` s
+  `applyEmptyValues` 1 (`buildClearAvailabilityCsv`, rozhodnutie per riadok
+  `availabilityTextCleanup` nad uloženými textami; pri predobjednávkovom
+  kandidátovi aj pole s predobjednávkovým textom, bod o predobjednávke vyššie);
+  pole bez riadkov sa vynechá. Zlyhanie vyprázdnenia (mäkké aj výnimka) zapnutie NEZRUŠÍ —
+  zaloguje sa a vráti ako `warnings` vo výsledku behu (`job_run.detail`);
+  po výnimke sa ďalšie pole neskúša. Iný ručný text (napr. „Do 3 dní") ostáva,
+  neblokuje zapnutie a ohlási sa (log + `customAvailabilityTextCodes`).
+  `productVisibility` sa NEZAPISUJE (kandidát je vždy `visible`, stĺpec bol
+  len potvrdením stavu) ani nič iné. Ďalší import variant prečíta ako `sellable` (round-trip test v
+  `states.test.ts`), takže prestane byť kandidátom. Ukončený riadok (od
+  rozhodnutia majiteľa 5. 12. 2026 zásoba 0, `availabilityInStock` prázdne,
+  `availabilityOutOfStock` „Predaj skončil"; starý tvar s oboma textami tiež)
+  je `discontinued`, takže ho restock nevyberie nikdy — kotva na `state`
+  (`out_of_stock` alebo predobjednávkový `sellable`); restock ho preto
+  nikdy neprepíše na „Skladom". Navyše `noSaleEndedText`
+  (`restock/queries.ts`): variant, ktorého KTORÝKOĽVEK uložený text
+  dostupnosti (`availability_text`, `availability_in_stock_text`,
+  `availability_out_of_stock_text`) obsahuje „skon", sa nevyberie bez ohľadu
+  na stav — zmiešaný starý tvar (napr. `availabilityInStock` „Predaj
+  skončil" a `availabilityOutOfStock` „Momentálne vypredané" pri zásobe 0)
+  sa inak odvodí ako `out_of_stock`. `restock_event.at` je okamih
+  POTVRDENÉHO zápisu (nie začiatok behu).
+- **Ručne vypnutá veľkosť sa NEZAPNE a nahlási sa (rozhodnutie majiteľa 3. 12. 2026,
+  `restock/manual-off.ts`).** Signál „kto vypol": katalógový import zistí
+  POKLES ZÁSOBY variantu z > 0 na <= 0 (nový stav `out_of_stock`; meria sa
+  zásoba uložená v DB pred zápisom importu, NIE zmena stavu — prvý import po
+  zmene odvodenia by inak hromadne „vypol" tisíce variantov). Ak dodávateľ v
+  tom čase mal platné potvrdenie `available` (≤ 48 h — tá istá
+  `supplierConfirmedAvailable` + `supplierStockOfVariant` ako výber
+  kandidátov), vypol ho niekto iný → `variant.manual_off_at` + karta
+  `velkost_vypnuta` (dedupKey `velkost-vypnuta:<code>`, odkaz na dodávateľa)
+  v tej istej transakcii importu. Dodávateľ dostupnosť nemal / nevedel ju
+  prečítať → vypnutie podľa dodávateľa, restock ho zapne ako doteraz. Značka
+  vzniká LEN pri variante, ktorý by restock smel zapnúť — JEDNA podmienka
+  `restockEligible` (`restock/queries.ts`) pre výber kandidátov aj značku:
+  `visible` produkt, nechýba z exportu, bez značky, žiadny uložený text „skon",
+  dodávateľ potvrdene má. Pokles zásoby NEVYŽADUJE feed (`feedNotInStock`):
+  feed sa obnovuje raz denne a tesne po vypnutí ešte hlási „in stock" — s ním
+  by sa skutočné ručné vypnutie nezachytilo a po obnove feedu by ho restock
+  zapol; značka navyše je bezpečná. NIKDY pri
+  produkte s rozhodnutím Párovania `unavailable`/`discontinued` — tam je
+  pokles zásoby vlastný zápis appky (stavový zápis), nie ručné vypnutie, a
+  restock ho smie zapnúť. Značka sa zruší a karta sa sama zatvorí, keď
+  variant prejde do `sellable` (ručne alebo restockom; pri viacerých skladoch
+  zvýšenie skladu dodávateľov, aj z chýbajúcej hodnoty v DB), skončí predaj
+  VEĽKOSTI (skrytá veľkosť alebo text „skon“, `isSaleEndedVariant`). Skrytý
+  produkt (`discontinued` pre viditeľnosť produktu) ani variant, ktorý dočasne
+  zmizne z exportu, značku NEZRUŠIA. **„✓ Vybavené" na karte zruší značku** (rozhodnutie
+  majiteľa 6. 12. 2026: majiteľ veľkosti vypína, keď produkt už nechce
+  predávať, hoci ho dodávateľ má) — `resolveUpozornenie` v tej istej
+  transakcii ako vybavenie karty, LEN pri type `velkost_vypnuta` a LEN pri
+  prechode z nevybavenej (kód z dedupKey); restock ju pri najbližšom behu
+  zapne. Ak má ostať vypnutá, karta ostane otvorená. Znova sa bez nového
+  poklesu zásoby neoznačí (v DB má zásobu 0, východisko je jednorazové).
+  **Restock po potvrdenom úspechu zapíše vybraným kódom aj
+  `variant.stock = 999999`** (`state` ostáva na importe; v jednej transakcii
+  so záznamom `restock_event`) — inak by v DB ostala stará nula a ručné
+  vypnutie hneď po prepnutí by import nezachytil ako pokles. **Zápis restocku
+  nie je pokles:** `findStockDrops` vynechá kód, ktorému restock potvrdil
+  zápis (`restock_event.at`) v okamihu začiatku katalógového importu
+  (`options.now`, zachytený PRED stiahnutím exportu) alebo neskôr — export
+  stiahnutý pred zápisom ešte nesie starú 0.
+  **Jednorazové východisko pri nasadení** (`applyManualOffBaseline`): veľkosti
+  vypnuté PRED nasadením pokles zásoby nemajú; PRVÝ prijatý katalógový import
+  po nasadení (riadok `restock_manual_off_baseline` ešte neexistuje — vloží ho
+  ten istý import v svojej transakcii, `ON CONFLICT DO NOTHING`) označí PO
+  zápise variantov (nové odvodenie) a označení chýbajúcich PRESNE tie
+  varianty, ktoré by restock v tej chvíli zapol vo vypredanej vetve
+  (`soldOutRestockBranch` vrátane `feedNotInStock` + `restockEligible`) —
+  tá istá cesta, podmienky aj dedupKey. Vynechá veľkosti, ktorým 0 zapísala
+  appka (`app_off_written_at IS NOT NULL`, napr. zrušené „Dodávateľ nemá
+  skladom"); ich neskoršie ručné vypnutie zachytí bežný pokles. Okamih určuje riadok v DB, nie čas
+  ani migrácia (v čase migrácie má DB ešte staré odvodenie stavu); rollback
+  importu vráti aj riadok. Tabuľka je v `TRUNCATE` zozname testov, takže
+  východisko beží pri prvom importe KAŽDÉHO testu. **Viac skladov:** samostatný riadok `warehouse` (jeden sklad `default`); vloží
+  sa LEN pri nastavenom sklade dodávateľov, ktorý export má a ktorý NIE JE
+  prázdny (`StockWatch.empty`: žiadny neukončený riadok exportu v ňom nemá
+  kladnú hodnotu) — inak karta `sklad_dodavatelov` „Sklad dodávateľov je
+  prázdny…“ (dedupKey `zapis-stavov:sklad-dodavatelov-prazdny`, zatvorí sa
+  sama). Prázdny sklad aj neskôr po východisku: poklesy sa neoznačia a riadok
+  `warehouse` sa zmaže, takže po vyplnení sa východisko spraví znova. Kým
+  riadok východiska neexistuje (`default` pri jednom sklade, `warehouse` pri
+  viacerých), restock vráti `stopped` s dôvodom a nič nezapíše
+  (`isManualOffBaselineDone`); testy, ktoré púšťajú restock bez
+  importu pri zapnutej automatike, riadok vkladajú samy. **Súbeh so stavovým zápisom:** restock drží `STOCK_WRITE_LOCK_KEY`
+  (`withStockWriteLock`) od výberu po zápis do DB a tesne pred nahraním znova
+  vyradí kódy mimo `automationScope` (`automatedCodes`: značka veľkosti alebo
+  rozhodnutie Párovania z tlačidla medzi výberom a nahraním). Starý výslovný
+  text sa vyprázdni pri zapnutí AJ vypnutí (`clearLegacyAvailabilityTexts`). `allRestockCandidates` má `manual_off_at IS NULL`,
+  takže beh aj overovací zoznam ukazujú tú istú množinu. Skrytá veľkosť
+  (`variantVisibility` 0 = predaj skončil) sa nezapne nikdy — je
+  `discontinued` a vylúči ju kotva na `state`. Známe obmedzenie: keď majiteľ
+  vypne veľkosť skôr, než scraper zachytí výpadok u dodávateľa (staré
+  potvrdenie `available` ešte platí), vznikne karta navyše — operátor ju
+  posúdi; naopak ručné vypnutie, keď dodávateľ práve nemá, sa od vypnutia
+  podľa dodávateľa rozlíšiť nedá. Variant so SKUTOČNOU malou zásobou (nie
+  999999), ktorý vypredajú objednávky, kým ho dodávateľ má, sa tiež vyhodnotí
+  ako ručne vypnutý (karta namiesto automatického zapnutia).
+- **HISTORICKÉ (do 3. 12. 2026): Obe polia dostupnosti sa do Shoptetu
+  zapisovali NARAZ, ale `stock` sa nezapisoval VÔBEC (issue 219).** Shoptet zobrazuje `availabilityOutOfStock`,
   keď sklad klesne na nulu (overené v ostrej prevádzke starej appky
   14. 7. 2026), a v tomto obchode je zásoba trvalo nulová — majiteľ skladovú
   logistiku nepoužíva. Preto sa musia nastaviť OBA texty (inak zákazníkovi
@@ -993,3 +1111,17 @@ paths:
   restock fallback o 08:40, nie 04:50** — reťazený restock (`after-supplier-stock`) tak zapisuje
   do Shoptetu ~03:00, pred ranným blokom IP (04:05–08:15). Zmienky o 04:20/04:50 vyššie sú
   historické; aktuálne sloty drží `scheduler/jobs-morning-window.test.ts`.
+
+- **Dva sklady (model 16. 12. 2026): restock zapína AJ vypína.** Pri `stock:<sklad
+  dodávateľov>` zapne (1000) veľkosť, ktorú dodávateľ potvrdene má, a vypne (0,
+  `restock/switch-off.ts`) veľkosť so skladom dodávateľov > 0, ktorú dodávateľ
+  potvrdene nemá (≤ 48 h, bez ukončených). Strop 50 je spoločný pre zapnutie aj
+  vypnutie, zapínanie má prednosť; počty nad strop sú vo výsledku behu
+  (`overLimit`, `offOverLimit`). Pri jednom sklade iba
+  zapína (0 by išla do predajne). Ručná značka (`manual_off_at`, tlačidlo
+  „Dodávateľ nemá“ alebo pokles 1000 → 0 v sklade dodávateľov, ktorý nespravila
+  appka) a rozhodnutie Párovania unavailable/discontinued (`noTerminalDecision`)
+  majú prednosť: automatika ich nemení a pri „má“ obnoví kartu `velkost_vypnuta`
+  (`raiseMarkedSupplierHasCards`, dedupKey `velkost-vypnuta:<kód>` alebo
+  `produkt-nema:<produkt>`). Pri dvoch skladoch `findStockChanges` sleduje iba
+  sklad dodávateľov; predaj a storno v predajni nie sú ručné vypnutie ani zapnutie.

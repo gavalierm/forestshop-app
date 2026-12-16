@@ -10,6 +10,7 @@
 //   **tučné**
 //   prázdny riadok = nový odstavec, jednoduchý riadok = zalomenie
 
+import { MOJA_OBJEDNAVKA_URL } from "./context.js";
 import { wrapEmailHtml, wrapEmailText } from "./layout.js";
 
 export interface TemplateListItem {
@@ -357,6 +358,8 @@ export interface RenderedEditedBody {
   readonly text: string;
 }
 
+const ODKAZ_OBJEDNAVKY_HTML = `<a href="${MOJA_OBJEDNAVKA_URL}" target="_blank">${MOJA_OBJEDNAVKA_URL}</a>`;
+
 /**
  * issue 277: jednorazová RUČNÁ úprava textu tesne pred odoslaním (okno
  * náhľadu, `MailPreviewDialog.tsx`) — obsluha edituje UŽ HOTOVÝ text (zástupné
@@ -365,7 +368,8 @@ export interface RenderedEditedBody {
  * riadok = nový odstavec (rovnaká konvencia ako šablóny), jednoduchý riadok v
  * odstavci = zalomenie. Escapovanie je VÝHRADNE tu — obsluha smie napísať
  * čokoľvek, nikdy sa to nezapíše ako surové HTML (rovnaká disciplína ako
- * `assembleHtml` vyššie).
+ * `assembleHtml` vyššie). Jediný odkaz, ktorý ostáva klikací, je pevná adresa
+ * stránky „Moja objednávka" (`{{odkaz_objednavky}}`).
  */
 export function renderEditedBody(text: string): RenderedEditedBody {
   const paragraphs = text
@@ -373,7 +377,7 @@ export function renderEditedBody(text: string): RenderedEditedBody {
     .split(/\n[ \t]*\n+/)
     .map((p) => p.trim())
     .filter((p) => p !== "");
-  const htmlParagraphs = paragraphs.map((p) => `    <p>${htmlEscape(p).replaceAll("\n", "<br>\n      ")}</p>`);
+  const htmlParagraphs = paragraphs.map((p) => `    <p>${htmlEscape(p).replaceAll("\n", "<br>\n      ").replaceAll(MOJA_OBJEDNAVKA_URL, ODKAZ_OBJEDNAVKY_HTML)}</p>`);
   const html = wrapEmailHtml(htmlParagraphs.join("\n"));
   // issue 379: táto cesta je VŽDY zákaznícky e-mail (`nedostupne/send.ts`'s
   // `editedBody`, jednorazová ručná úprava tesne pred odoslaním) — dostáva

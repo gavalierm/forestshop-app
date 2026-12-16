@@ -17,7 +17,7 @@
 // riadok nie je, platí pôvodné správanie: prvý odkaz kdekoľvek v texte
 // (`URL_RE`), aby staré poznámky tvaru `Dodávateľ: X - https://...` fungovali
 // ďalej. Zápis späť do Shoptetu (`setSupplierLinkInNote`) mení LEN tento
-// riadok, zvyšok poznámky ostáva.
+// odkaz, zvyšok poznámky ostáva.
 
 export interface SupplierLink {
   /** Extrahovaný odkaz, alebo `null`, keď v pôvodnom texte žiadny nie je. */
@@ -115,17 +115,38 @@ export function extractSupplierLink(internalNote: string | null): SupplierLink {
 }
 
 /**
- * Nová hodnota `internalNote` pri zápise odkazu `url` do Shoptetu: zvyšok
- * poznámky ostáva presne taký, aký bol.
+ * Nová hodnota `internalNote` pri zápise odkazu `url` do Shoptetu. Vychádza z
+ * poslednej známej poznámky produktu (`products.internalNote` z hodinového
+ * katalógového importu) a mení v nej LEN odkaz — zvyšok textu (napr.
+ * `AGENT|2026-12-03`, meno dodávateľa, ďalšie riadky) ostáva presne taký, aký bol.
  * - prázdna/`null` poznámka → iba `url`;
- * - poznámka má riadok s odkazom (`OWN_LINE_URL_RE`) → nahradí sa LEN prvý
- *   taký riadok;
- * - inak → `url` sa pripojí na nový riadok na koniec (starý odkaz v texte,
- *   ak nejaký je, ostáva ako text; pri čítaní vyhrá riadok s odkazom).
+ * - poznámka s odkazom → nahradí sa PRVÝ odkaz v zmysle `extractSupplierLink`
+ *   (riadok s holým odkazom, inak prvý odkaz kdekoľvek), bez koncovej
+ *   interpunkcie, ktorú čítanie tiež odreže — čo sa zapíše, to sa pri ďalšom
+ *   importe aj prečíta;
+ * - poznámka bez odkazu → `url` sa vloží na začiatok: `<url> <pôvodný text>`.
+ * Výsledok je orezaný na krajoch (rovnako, ako ho ukladá katalógový import).
+ *
+ * Známe obmedzenie: poznámka je z POSLEDNÉHO hodinového importu — ručná zmena
+ * v Shoptete medzi importom a zápisom sa prepíše.
  */
 export function setSupplierLinkInNote(existingNote: string | null, url: string): string {
-  const existing = existingNote ?? "";
-  if (existing.trim() === "") return url;
-  if (OWN_LINE_URL_RE.test(existing)) return existing.replace(OWN_LINE_URL_RE, () => url);
-  return `${existing.replace(/\s+$/, "")}\n${url}`;
+  const existing = (existingNote ?? "").trim();
+  if (existing === "") return url;
+  const ownLine = OWN_LINE_URL_RE.exec(existing);
+  const ownLineUrl = ownLine?.[1];
+  const anywhere = ownLineUrl === undefined ? URL_RE.exec(existing) : null;
+  let start: number;
+  let candidate: string;
+  if (ownLine !== null && ownLineUrl !== undefined) {
+    start = ownLine.index + ownLine[0].indexOf(ownLineUrl);
+    candidate = ownLineUrl;
+  } else if (anywhere !== null) {
+    start = anywhere.index;
+    candidate = anywhere[0];
+  } else {
+    return `${url} ${existing}`;
+  }
+  const end = start + trimTrailingPunctuation(candidate).length;
+  return `${existing.slice(0, start)}${url}${existing.slice(end)}`;
 }

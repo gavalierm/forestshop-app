@@ -5,7 +5,7 @@ import { z } from "zod";
 
 const rowSchema = z.object({
   id: z.string(),
-  type: z.enum(["vlastna_poznamka", "nevyzdvihnuta_zasielka", "vratenie", "vratena_zasielka", "objednavka_visi", "shoptet_blokovanie", "import_shoptet"]),
+  type: z.enum(["vlastna_poznamka", "nevyzdvihnuta_zasielka", "vratenie", "vratena_zasielka", "objednavka_visi", "shoptet_blokovanie", "import_shoptet", "sklad_dodavatelov", "velkost_vypnuta", "predaj_skoncil_kusy"]),
   source: z.enum(["vlastne", "appka"]),
   title: z.string(),
   details: z.string(),

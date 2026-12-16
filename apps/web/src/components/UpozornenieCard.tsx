@@ -46,6 +46,12 @@ const TYPE_LABELS: Readonly<Record<UpozornenieRow["type"], string>> = {
   shoptet_blokovanie: "Shoptet blokuje server",
   // issue 611: odmietnutý zoznam produktov alebo vynechané položky objednávok.
   import_shoptet: "Import zo Shoptetu",
+  // E-shop má viac skladov, appka nevie, ktorý je sklad dodávateľov — zápis stavov stojí.
+  sklad_dodavatelov: "Sklad dodávateľov",
+  // Rozhodnutie majiteľa 3. 12. 2026 o ručnom vypnutí: veľkosť vypnutá, hoci ju dodávateľ má — posúdiť.
+  velkost_vypnuta: "Vypnutá veľkosť",
+  // Rozhodnutie majiteľa 16. 12. 2026: Predaj skončil čaká, kým predajňa nepredá kusy.
+  predaj_skoncil_kusy: "Predaj skončil, kusy v predajni",
 };
 
 // Code review (issue 269, druhé kolo, finding 10): štítok odkazu sa odvodzuje
@@ -70,6 +76,12 @@ const LINK_LABELS: Readonly<Partial<Record<UpozornenieRow["type"], string>>> = {
   objednavka_visi: "Otvoriť objednávku v Shoptete",
   // issue 598: odkaz vedie na obrazovku Vypredané → Skladom (`/?tab=restock`).
   shoptet_blokovanie: "Otvoriť Vypredané → Skladom",
+  // Odkaz vedie na nastavenie skladu dodávateľov (Párovanie, `/?tab=pairing-review`).
+  sklad_dodavatelov: "Nastaviť sklad dodávateľov",
+  // Odkaz vedie na stránku produktu u dodávateľa (`restock/manual-off.ts`).
+  velkost_vypnuta: "Otvoriť stránku dodávateľa",
+  // Odkaz vedie na Párovanie (`shoptet-writeback/sale-ended-shop-stock.ts`).
+  predaj_skoncil_kusy: "Otvoriť Párovanie",
 };
 const DEFAULT_LINK_LABEL = "Otvoriť odkaz";
 
@@ -158,7 +170,8 @@ export function UpozornenieCard({
       {canControl && row.status !== "vybavene" && (
         <div className="upozornenie-actions">
           <button type="button" className="btn sm good" disabled={busy} onClick={onResolve} data-testid={`upozornenie-resolve-${row.id}`}>
-            ✓ Vybavené
+            {/* Karta „Vypnutá veľkosť“: Vybavené = Zrušiť značku (veľkosť či produkt znova riadi automatika). */}
+            {row.type === "velkost_vypnuta" ? "✓ Vybavené, zrušiť značku" : "✓ Vybavené"}
           </button>
           <input
             type="date"

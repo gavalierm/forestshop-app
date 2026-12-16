@@ -7,10 +7,12 @@ import { record } from "../modules/audit/service.js";
 import { supplierLinkUrlBody } from "../modules/orders/supplier-link-assignment.js";
 import { setPairingDecision } from "../modules/pairing-review/decisions.js";
 import { getPairingReviewItem, listPairingCandidatesForProduct, listPairingReview } from "../modules/pairing-review/queries.js";
+import { listSizeMarks, setSizeMark } from "../modules/pairing-review/size-marks.js";
 import { listPairingVariantLinks, setPairingVariantLink } from "../modules/pairing-review/variant-links.js";
 import { SearchClient } from "../modules/pairing-search/client.js";
 import { createLiveSupplierInfoFetcher } from "../modules/pairing-search/live-detail-info.js";
 import { isStateWritebackEnabled, setStateWritebackEnabled } from "../modules/shoptet-writeback/state-writeback-settings.js";
+import { getSupplierWarehouseName, knownWarehouses, lastAcceptedStockShape, saveSupplierWarehouseName } from "../modules/shoptet-writeback/supplier-warehouse.js";
 import { requireRole, requireUser, type AppBindings } from "./middleware.js";
 import { requireSameOrigin } from "./origin-check.js";
 
@@ -56,6 +58,13 @@ const pairingDecisionBody = z.discriminatedUnion("status", [
 ]);
 
 const setStateWritebackEnabledBody = z.object({ enabled: z.boolean() });
+
+// Ručná značka veľkosti: „Dodávateľ nemá" (`off`) / „Zrušiť značku" (`clear`).
+// `code` v TELE z rovnakého dôvodu ako `pairingVariantLinkBody` (lomka v kóde).
+const sizeMarkBody = z.object({ code: z.string().min(1).max(200), mark: z.enum(["off", "clear"]) });
+
+// Sklad dodávateľov: presný názov skladu zo Shoptetu, `null`/"" = zrušiť.
+const setSupplierWarehouseBody = z.object({ name: z.string().max(200).nullable() });
 
 // issue 422 — rovnaká http(s)+formula-injection validácia ako ukladaná
 // dodávateľská linka (`supplierLinkUrlBody`, zdieľané) — tu len na ČÍTANIE
@@ -120,6 +129,40 @@ export function registerPairingReviewRoutes(app: Hono<AppBindings>, db: Database
       });
       log.info({ actorUserId: user.userId, enabled }, "Párovanie: Štart/Stop stavového writebacku");
       return c.json({ ok: true as const, enabled });
+    },
+  );
+
+  // Sklad dodávateľov pre stavový writeback pri e-shope s viacerými skladmi.
+  // Literálna 2-segmentová cesta, rovnaké miesto/dôvod ako `state-writeback-enabled`
+  // vyššie (registrovaná PRED `:productKey`). GET vracia aj sklady z posledného
+  // prijatého exportu, aby človek vybral presný názov.
+  app.get("/api/pairing-review/supplier-warehouse", requireUser(db), async (c) => {
+    // Sklady aj z novších ODMIETNUTÝCH exportov — po pridaní či premenovaní
+    // skladu sa nový názov dá vybrať skôr, než brána export prijme.
+    const [name, shape, known] = await Promise.all([getSupplierWarehouseName(db), lastAcceptedStockShape(db), knownWarehouses(db)]);
+    return c.json({ name, exportShape: known.length > 0 ? "multi" : shape.kind, exportWarehouses: known });
+  });
+
+  app.put(
+    "/api/pairing-review/supplier-warehouse",
+    requireSameOrigin(),
+    requireUser(db),
+    requireRole("admin", "manazer"),
+    zValidator("json", setSupplierWarehouseBody),
+    async (c) => {
+      const user = c.get("user");
+      const now = new Date();
+      const result = await saveSupplierWarehouseName(db, c.req.valid("json").name, now);
+      if (!result.ok) return c.json({ error: result.error }, 400);
+      await record(db, {
+        at: now,
+        actorUserId: user.userId,
+        action: "supplier_warehouse.name.set",
+        entity: "supplier_warehouse_settings",
+        data: { name: result.name },
+      });
+      log.info({ actorUserId: user.userId, name: result.name }, "Párovanie: sklad dodávateľov nastavený");
+      return c.json({ ok: true as const, name: result.name });
     },
   );
 
@@ -192,6 +235,35 @@ export function registerPairingReviewRoutes(app: Hono<AppBindings>, db: Database
     requireUser(db),
     zValidator("param", pairingReviewProductParam),
     async (c) => c.json({ variants: await listPairingVariantLinks(db, c.req.valid("param").productKey) }),
+  );
+
+  // Ručné značky veľkostí (rozhodnutie majiteľa 16. 12. 2026): zoznam veľkostí
+  // so značkou a kusmi po skladoch (čítanie pre každého prihláseného) a
+  // „Dodávateľ nemá" / „Zrušiť značku" (rovnaké oprávnenie ako rozhodnutie).
+  app.get(
+    "/api/pairing-review/:productKey/sizes",
+    requireUser(db),
+    zValidator("param", pairingReviewProductParam),
+    async (c) => c.json({ sizes: await listSizeMarks(db, c.req.valid("param").productKey) }),
+  );
+
+  app.post(
+    "/api/pairing-review/:productKey/size-mark",
+    requireSameOrigin(),
+    requireUser(db),
+    requireRole("admin", "manazer"),
+    zValidator("param", pairingReviewProductParam),
+    zValidator("json", sizeMarkBody),
+    async (c) => {
+      const { productKey } = c.req.valid("param");
+      const { code, mark } = c.req.valid("json");
+      const user = c.get("user");
+      const result = await setSizeMark(db, { productKey, code, mark, actorUserId: user.userId, now: new Date() });
+      if (result === "not_found") return c.json({ error: "Veľkosť sa nenašla u tohto produktu" }, 404);
+      if (result === "sale_ended") return c.json({ error: "Predaj tejto veľkosti skončil — značka sa jej nenastavuje" }, 400);
+      log.info({ actorUserId: user.userId, productKey, code, mark }, "ručná značka veľkosti (Párovanie)");
+      return c.json({ ok: true as const, code, mark });
+    },
   );
 
   // issue 399 — nastavenie/vymazanie PER-VEĽKOSŤ linku (SAMOSTATNÝ zápis,

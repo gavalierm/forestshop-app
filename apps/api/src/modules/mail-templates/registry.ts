@@ -59,6 +59,7 @@ export const GLOBAL_PLACEHOLDERS: readonly PlaceholderDef[] = [
   { name: "kontakt_email", label: "Náš kontaktný e-mail (odkaz)", example: GLOBAL_VALUES["kontakt_email"] as TemplateValue },
   { name: "kontakt_telefon", label: "Náš telefón (odkaz)", example: GLOBAL_VALUES["kontakt_telefon"] as TemplateValue },
   { name: "web_forestshop", label: "Odkaz na www.forestshop.sk", example: GLOBAL_VALUES["web_forestshop"] as TemplateValue },
+  { name: "odkaz_objednavky", label: "Odkaz na stránku Moja objednávka", example: GLOBAL_VALUES["odkaz_objednavky"] as TemplateValue },
 ];
 
 const MENO: PlaceholderDef = { name: "meno_zakaznika", label: "Meno zákazníka", example: { kind: "text", text: "Ján Novák" } };
@@ -82,6 +83,10 @@ const PODPIS_TIM = ["S pozdravom,", "**Tím Forestshop.sk**"].join("\n");
 // pätičke). Zdieľaná konštanta = jedno miesto na opravu pre všetky šablóny,
 // ktoré vetu používajú (tiketov bod 4).
 const KONTAKTUJTE_NAS = "Ak máte akékoľvek otázky, pokojne nás kontaktujte.";
+
+// Majiteľ (16. 12. 2026): odkaz na objednávku v každom e-maile zákazníkovi.
+const DETAIL_OBJEDNAVKY =
+  "Detail objednávky si pozriete na {{odkaz_objednavky}} — stačí zadať číslo objednávky a váš e-mail.";
 
 const POSTA_PLACEHOLDERS: readonly PlaceholderDef[] = [
   MENO,
@@ -117,6 +122,8 @@ function postaBody(intro: string, urgency: string): string {
     "",
     "👉 Stav zásielky môžete sledovať tu: {{odkaz_sledovanie}}",
     "",
+    DETAIL_OBJEDNAVKY,
+    "",
     KONTAKTUJTE_NAS,
     "",
     PODPIS_TIM,
@@ -137,6 +144,8 @@ const KINDS: readonly MailTemplateKind[] = [
         "Dobrý deň, **{{meno_zakaznika}}**,",
         "",
         "veľmi sa ospravedlňujeme, ale tovar ktorý ste si objednali v objednávke č. **{{cislo_objednavky}}** je momentálne nedostupný a nevieme kedy bude naskladnený. Z toho dôvodu nevieme Vašu objednávku úspešne vybaviť.",
+        "",
+        DETAIL_OBJEDNAVKY,
         "",
         "S pozdravom,",
         "**Drlík, Forestshop.sk**",
@@ -172,6 +181,8 @@ const KINDS: readonly MailTemplateKind[] = [
         "{{zoznam_nahrad}}",
         "",
         KONTAKTUJTE_NAS,
+        "",
+        DETAIL_OBJEDNAVKY,
         "",
         "Ďakujeme vám za dôveru.",
         "",
@@ -247,6 +258,8 @@ const KINDS: readonly MailTemplateKind[] = [
         "",
         "👉 V prípade potreby zmeny, alternatívy alebo potvrdenia z vašej strany vás budeme osobne kontaktovať v najbližšom čase.",
         "",
+        DETAIL_OBJEDNAVKY,
+        "",
         "Ďakujeme vám za trpezlivosť a dôveru. " + KONTAKTUJTE_NAS,
         "",
         PODPIS_TIM,
@@ -298,6 +311,8 @@ const KINDS: readonly MailTemplateKind[] = [
         "",
         "radi by sme vás informovali, že vaše objednávky {{zoznam_objednavok}} spolu odosielame ako JEDNU zásielku — ušetríte tak na poštovnom aj na čakaní.",
         "",
+        DETAIL_OBJEDNAVKY,
+        "",
         KONTAKTUJTE_NAS,
         "",
         PODPIS_TIM,
@@ -321,6 +336,8 @@ const KINDS: readonly MailTemplateKind[] = [
         "Dobrý deň, **{{meno_zakaznika}}**,",
         "",
         "Radi by sme Vás kontaktovali ohľadom Vašej objednávky č. **{{cislo_objednavky}}**.",
+        "",
+        DETAIL_OBJEDNAVKY,
         "",
         "S pozdravom,",
         "**Drlík, Forestshop.sk**",

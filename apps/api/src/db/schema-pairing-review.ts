@@ -165,6 +165,17 @@ export const pairingStateWritebackSettings = pgTable("pairing_state_writeback_se
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 });
 
+// Sklad dodávateľov v Shoptete (e-shop s viacerými skladmi): presný názov
+// skladu, do ktorého smie spätný zápis stavov zapisovať zásobu
+// (`stock:<názov>`). Singleton `id = default` bez migračného seedu, chýbajúci
+// riadok alebo `name = null` = nenastavené (fail-closed: pri viacerých
+// skladoch sa stavy nezapíšu, `shoptet-writeback/supplier-warehouse.ts`).
+export const supplierWarehouseSettings = pgTable("supplier_warehouse_settings", {
+  id: text("id").primaryKey(),
+  name: text("name"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+});
+
 export const pairingDecisions = pgTable(
   "pairing_decision",
   {
@@ -186,9 +197,10 @@ export const pairingDecisions = pgTable(
       .references(() => users.id, { onDelete: "restrict" }),
     // Business čas TOHTO rozhodnutia (obnovuje sa pri KAŽDOM prepísaní, nie
     // len pri prvom vytvorení riadku — appka nedrží históriu rozhodnutí,
-    // len posledné). `updatedAt` nesie v tejto verzii VŽDY tú istú hodnotu
-    // ako `decidedAt` (obe stĺpce sa nastavujú v tom istom upserte) —
-    // ponechané ako samostatný technický stĺpec (rovnaká konvencia ako
+    // len posledné). `updatedAt` sa posúva pri KAŽDOM uložení, aj rovnakého
+    // rozhodnutia (`pairing-review/decisions.ts`, stavový zápis podľa neho
+    // rozozná uloženie počas behu), nesie tú istú hodnotu ako
+    // `decidedAt` — ponechané ako samostatný technický stĺpec (rovnaká konvencia ako
     // `productSupplierLinkOverrides.updatedAt`) len preto, aby prípadný
     // BUDÚCI optimistický zámok (design komentár, zamietnutý variant 1)
     // nevyžadoval ďalšiu migráciu — guard proti súbežnému prepisu je dnes

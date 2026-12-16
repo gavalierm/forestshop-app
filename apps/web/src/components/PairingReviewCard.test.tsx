@@ -276,7 +276,7 @@ it("ručná URL: neplatná adresa sa NEODOŠLE (klientská validácia), platná 
   });
 });
 
-it("📦 Nie je skladom / 🚫 Už sa nebude predávať v PANELI odošlú príslušný terminálny status", async () => {
+it("📦 Dodávateľ nemá skladom / 🚫 Už sa nebude predávať v PANELI odošlú príslušný terminálny status", async () => {
   fetchPairingCandidates.mockResolvedValue([]);
   sendPairingDecision.mockResolvedValue(undefined);
 
@@ -289,17 +289,19 @@ it("📦 Nie je skladom / 🚫 Už sa nebude predávať v PANELI odošlú prísl
   });
 });
 
-it("už rozhodnutý produkt (terminálny stav) ukáže odznak + vysvetľujúcu poznámku o nočnej automatike + '↩ Vrátiť'; klik odošle {status:'revert'}", async () => {
+it("už rozhodnutý produkt (ručná značka) ukáže odznak + poznámku o nočnej automatike a prednosti značky + 'Zrušiť značku'; klik odošle {status:'revert'}", async () => {
   sendPairingDecision.mockResolvedValue(undefined);
   const onDecided = vi.fn();
   render(<PairingReviewCard item={DECIDED_UNAVAILABLE_ITEM} role="manazer" onDecided={onDecided} onSessionExpired={() => {}} />);
 
-  expect(screen.getByTestId("pairing-review-decision-badge-PR-3").textContent).toContain("Nie je skladom");
+  expect(screen.getByTestId("pairing-review-decision-badge-PR-3").textContent).toContain("Dodávateľ nemá skladom");
   // Terminálny stav (unavailable/discontinued) nemá "Zmeniť" tlačidlo —
   // len napárované/manuálne rozhodnutia sa dajú "zmeniť na iný link".
   expect(screen.queryByTestId("pairing-review-change-PR-3")).toBeNull();
-  // issue 398 — vysvetlenie, že reálne prepnutie robí nočná automatika.
-  expect(screen.getByTestId("pairing-review-terminal-note-PR-3").textContent).toContain("nočná automatika");
+  // issue 398 — vysvetlenie, že reálne prepnutie robí hodinový stavový zápis.
+  expect(screen.getByTestId("pairing-review-terminal-note-PR-3").textContent).toContain("hodinový stavový zápis");
+  expect(screen.getByTestId("pairing-review-terminal-note-PR-3").textContent).toContain("Značka má prednosť");
+  expect(screen.getByTestId("pairing-review-revert-PR-3").textContent).toBe("Zrušiť značku");
 
   fireEvent.click(screen.getByTestId("pairing-review-revert-PR-3"));
   await waitFor(() => {
@@ -491,5 +493,7 @@ it("produkt UŽ rozdelený (decision.status==='split') ukáže odznak + editor p
   expect(await screen.findByTestId("pairing-review-split-panel-PR-5")).toBeDefined();
   expect(screen.getByTestId("pairing-review-split-cancel-PR-5")).toBeDefined();
   expect(screen.queryByTestId("pairing-review-split-done-PR-5")).toBeNull();
+  // Ručné značky veľkostí aj pri rozdelenom produkte (tlačidlá Dodávateľ nemá / Zrušiť značku).
+  expect(screen.getByTestId("pairing-review-sizes-toggle-PR-5")).toBeDefined();
 });
 

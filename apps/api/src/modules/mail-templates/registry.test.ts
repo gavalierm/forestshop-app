@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { KONTAKT_EMAIL, KONTAKT_TELEFON, WEB_FORESTSHOP_LABEL } from "./context.js";
 import { allowedPlaceholderNames, exampleContext, MAIL_TEMPLATE_KEYS, MAIL_TEMPLATE_KINDS, placeholdersFor } from "./registry.js";
-import { renderTemplate, validateTemplateText } from "./render.js";
+import { renderEditedBody, renderTemplate, validateTemplateText } from "./render.js";
 
 // issue 192: toto je poistka, že PÔVODNÉ znenie nemôže nikdy vyjsť pokazené.
 // Uložiť sa dá len šablóna, ktorá prejde kontrolou — ale pôvodné znenia
@@ -92,5 +92,28 @@ describe("číslo objednávky v každom e-maile zákazníkovi", () => {
   it.each(MAIL_TEMPLATE_KEYS.filter((k) => k !== "supplier_order"))("%s ho má v predmete, v texte aj v HTML", (key) => {
     const out = renderTemplate(MAIL_TEMPLATE_KINDS[key].defaultText, exampleContext(key));
     for (const part of [out.subject, out.text, out.html]) expect(part).toContain("20260123");
+  });
+});
+
+// Majiteľ (16. 12. 2026): zákazník si má vedieť otvoriť svoju objednávku aj bez
+// registrácie — stránka e-shopu „Moja objednávka" (číslo objednávky + e-mail).
+describe("odkaz na objednávku v každom e-maile zákazníkovi", () => {
+  const URL_OBJEDNAVKY = "https://www.forestshop.sk/moja-objednavka/";
+
+  it.each(MAIL_TEMPLATE_KEYS.filter((k) => k !== "supplier_order"))("%s ho má v texte aj ako klikací odkaz v HTML, práve raz", (key) => {
+    const out = renderTemplate(MAIL_TEMPLATE_KINDS[key].defaultText, exampleContext(key));
+    expect(out.text.split(URL_OBJEDNAVKY)).toHaveLength(2);
+    expect(out.html.split(`<a href="${URL_OBJEDNAVKY}"`)).toHaveLength(2);
+  });
+
+  it("dodávateľovi sa neposiela", () => {
+    const out = renderTemplate(MAIL_TEMPLATE_KINDS.supplier_order.defaultText, exampleContext("supplier_order"), { footer: false });
+    expect(out.text).not.toContain(URL_OBJEDNAVKY);
+  });
+
+  it("ostane klikací aj v ručne upravenom e-maile", () => {
+    const out = renderEditedBody(`Dobrý deň,\n\nobjednávka: ${URL_OBJEDNAVKY} <b>`);
+    expect(out.html).toContain(`<a href="${URL_OBJEDNAVKY}" target="_blank">${URL_OBJEDNAVKY}</a> &lt;b&gt;`);
+    expect(out.text).toContain(URL_OBJEDNAVKY);
   });
 });

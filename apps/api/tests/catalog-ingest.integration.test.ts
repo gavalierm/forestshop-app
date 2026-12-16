@@ -135,7 +135,7 @@ it("prijme fixtúru a naplní produkty aj varianty", async () => {
   });
 });
 
-it("odvodí tri stavy dostupnosti presne podľa textov v exporte", async () => {
+it("odvodí tri stavy dostupnosti podľa zásoby, viditeľnosti a textu „Predaj skončil“", async () => {
   const { db, dir } = await boot();
   await ingestCatalog(db, {
     fetchExport: fetcherOf(FIXTURE),
@@ -147,17 +147,30 @@ it("odvodí tri stavy dostupnosti presne podľa textov v exporte", async () => {
   const rows = await db.select({ code: variants.code, state: variants.state }).from(variants);
   const byState = { sellable: 0, out_of_stock: 0, discontinued: 0 };
   for (const row of rows) byState[row.state] += 1;
-  // issue 219 posunulo obe hranice: prázdny text dostupnosti už neznamená
-  // vypredané (Shoptet vtedy zobrazí predvolenú dostupnosť), a jednotlivo
-  // vypnutý variant (`variantVisibility = "0"`, vo fixtúre 20 riadkov) je
-  // `discontinued` — vedomé „nepredávať", nie „došiel tovar". Preto zostáva
-  // jediný skutočne vypredaný variant: "278" s textom „Není skladem".
-  expect(byState).toEqual({ sellable: 7, out_of_stock: 1, discontinued: 27 });
+  // Obchod riadený zásobou (3. 12. 2026): predáva sa len variant so zásobou
+  // > 0 (vo fixtúre 4859/46, /58, /60 so zásobou 5). Jednotlivo vypnutý variant
+  // (`variantVisibility = "0"`), skrytý produkt a text „Predaj (výrobku)
+  // skončil" sú `discontinued`; zvyšok so zásobou <= 0 je vypredaný (40237/M,
+  // /XL, /XXL, 40287 a 278).
+  expect(byState).toEqual({ sellable: 3, out_of_stock: 5, discontinued: 27 });
 
   const state = (code: string): string | undefined => rows.find((r) => r.code === code)?.state;
-  expect(state("40237/M")).toBe("sellable");
+  expect(state("4859/46")).toBe("sellable");
+  expect(state("40237/M")).toBe("out_of_stock");
   expect(state("278")).toBe("out_of_stock");
   expect(state("BR1611")).toBe("discontinued");
+
+  // Výber jedinej viditeľnej veľkosti ukončeného produktu (rozhodnutie
+  // majiteľa 5. 12. 2026) potrebuje surový `variantVisibility` a poradie
+  // riadku v exporte — import ich ukladá.
+  const stored = await db.select({ code: variants.code, variantVisibility: variants.variantVisibility, exportRow: variants.exportRow }).from(variants);
+  const storedOf = (codes: readonly string[]): unknown[] => codes.map((code) => stored.find((r) => r.code === code));
+  expect(storedOf(["40237/3XL", "40237/M", "40287", "278"])).toEqual([
+    { code: "40237/3XL", variantVisibility: "0", exportRow: 1 },
+    { code: "40237/M", variantVisibility: "1", exportRow: 6 },
+    { code: "40287", variantVisibility: "", exportRow: 16 },
+    { code: "278", variantVisibility: "", exportRow: 35 },
+  ]);
 });
 
 it("ten istý obsah sa druhýkrát nespracuje", async () => {

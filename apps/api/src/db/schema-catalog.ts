@@ -49,6 +49,12 @@ export const catalogSnapshots = pgTable(
     byteSize: integer("byte_size").notNull(),
     rowCount: integer("row_count").notNull(),
     columns: jsonb("columns").$type<string[]>().notNull(),
+    // Sklady zo stĺpcov `stock:<sklad>` tohto exportu (v poradí exportu);
+    // `null` = export s jediným stĺpcom `stock` (aj všetky riadky spred
+    // dvoch skladov). Spätný zápis stavov podľa POSLEDNÉHO PRIJATÉHO
+    // snapshotu rozhoduje, či smie zapísať `stock`, alebo len
+    // `stock:<sklad dodávateľov>` (`shoptet-writeback/supplier-warehouse.ts`).
+    stockWarehouses: jsonb("stock_warehouses").$type<string[]>(),
     verdict: snapshotVerdict("verdict").notNull(),
     rejectionReason: text("rejection_reason"),
     rawPath: text("raw_path"),
@@ -141,11 +147,23 @@ export const variants = pgTable(
     actionUntil: date("action_until"),
     percentVat: numeric("percent_vat", { precision: 5, scale: 2 }),
     includingVat: boolean("including_vat"),
+    // Súčet všetkých skladov (tak predáva aj e-shop), môže byť záporný.
     stock: integer("stock").notNull(),
+    // `{názov skladu: kusy}` z exportu s viacerými skladmi; `null` pri
+    // exporte s jediným stĺpcom `stock`.
+    stockByWarehouse: jsonb("stock_by_warehouse").$type<Record<string, number>>(),
     availabilityInStockText: text("availability_in_stock_text").notNull(),
     availabilityOutOfStockText: text("availability_out_of_stock_text").notNull(),
     availabilityText: text("availability_text").notNull(),
     productVisibility: text("product_visibility").notNull(),
+    // Surový `variantVisibility` z exportu ("0", "1" alebo prázdne = viditeľná)
+    // a poradie riadku v exporte (1 = prvý dátový riadok). Stavový zápis
+    // „Už sa nebude predávať" podľa nich vyberá jedinú veľkosť, ktorá ostane
+    // viditeľná (rozhodnutie majiteľa 5. 12. 2026, `pickVisibleSaleEndedVariant`).
+    // Varianty z importov pred týmto stĺpcom majú '' a `null`, kým ich
+    // ďalší import neprepíše.
+    variantVisibility: text("variant_visibility").notNull().default(""),
+    exportRow: integer("export_row"),
     state: variantState("state").notNull(),
     firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
@@ -154,6 +172,24 @@ export const variants = pgTable(
       .references(() => catalogSnapshots.id),
     // Variant, ktorý zmizol z exportu, sa NEMAŽE — len sa označí, odkedy chýba.
     missingSince: timestamp("missing_since", { withTimezone: true }),
+    // Veľkosť vypnutá ručne/inou cestou, nie podľa dodávateľa (rozhodnutie
+    // majiteľa 3. 12. 2026): katalógový import zistil pokles zásoby z > 0 na
+    // <= 0, kým dodávateľ mal platné potvrdenie dostupnosti `available`
+    // (`restock/manual-off.ts`). „Vypredané → Skladom" taký variant NEZAPNE a
+    // na Upozorneniach vznikne karta „posúď". Zruší sa, keď variant znova
+    // prejde do `sellable` (ručne alebo restockom) alebo do `discontinued`
+    // (predaj skončil), a keď operátor kartu označí „✓ Vybavené"
+    // (`resolveUpozornenie` — veľkosť sa smie znova predávať).
+    manualOffAt: timestamp("manual_off_at", { withTimezone: true }),
+    // Kedy sa značka zapísala do Shoptetu (0 v sklade dodávateľov). Značka z
+    // tlačidla „Dodávateľ nemá" (Párovanie) má `null`, kým ju stavový zápis
+    // nepošle (`shoptet-writeback/select-states.ts`); značka z poklesu v
+    // Shoptete je v Shoptete už zapísaná (= `manual_off_at`).
+    manualOffSyncedAt: timestamp("manual_off_synced_at", { withTimezone: true }),
+    // Kedy appka naposledy zapísala 0 do skladu dodávateľov (automatika alebo
+    // stavový zápis). Katalógový import podľa neho nezamení vlastný zápis appky
+    // za ručné vypnutie či zapnutie v Shoptete (`restock/manual-off.ts`).
+    appOffWrittenAt: timestamp("app_off_written_at", { withTimezone: true }),
   },
   (t) => [
     index("variant_product_idx").on(t.productKey),

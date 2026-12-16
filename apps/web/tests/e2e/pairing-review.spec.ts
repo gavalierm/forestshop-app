@@ -81,7 +81,7 @@ test("predvolený filter 'Nezrevidované' ukáže produkty bez linky (s aj bez k
   await expect(chybaKarta.getByTestId("pairing-review-good-E2E-PR-CHYBA")).toBeVisible();
   await expect(chybaKarta.getByTestId("pairing-review-open-panel-E2E-PR-CHYBA")).toHaveText("vyber url");
   await expect(chybaKarta.getByTestId("pairing-review-unavailable-E2E-PR-CHYBA")).toBeVisible();
-  await expect(chybaKarta.getByTestId("pairing-review-discontinued-E2E-PR-CHYBA")).toBeVisible();
+  await expect(chybaKarta.getByTestId("pairing-review-discontinued-E2E-PR-CHYBA")).toHaveText("🚫 Predaj skončil");
   // Panel NIE JE otvorený automaticky — "vyber url" ho len ponúka.
   await expect(chybaKarta.getByTestId("pairing-review-panel-E2E-PR-CHYBA")).toHaveCount(0);
 
@@ -219,12 +219,12 @@ test("'✓ Dobré' rozhodnutie zapíše efektívny odkaz — viditeľný na tejt
   expect(chyby).toEqual([]);
 });
 
-// issue 387 E6 — "📦 Nie je skladom" (terminálny stav bez odkazu) + "↩
+// issue 387 E6 — "📦 Dodávateľ nemá skladom" (terminálny stav bez odkazu) + "↩
 // Vrátiť": produkt vypadne z "Nezrevidované" (je zrevidovaný, aj bez
 // efektívnej linky — E5's forward-kompat poznámka), Vrátiť ho vráti späť.
 // issue 398 pridáva vysvetľujúcu poznámku o nočnej automatike + nový
 // "⛔ Vyriešené-vypnuté" filter.
-test("'📦 Nie je skladom' vyradí produkt z 'Nezrevidované', ukáže poznámku o nočnej automatike a je v '⛔ Vyriešené-vypnuté'; '↩ Vrátiť' ho vráti späť; konzola je čistá", async ({
+test("'📦 Dodávateľ nemá skladom' vyradí produkt z 'Nezrevidované', ukáže poznámku o nočnej automatike a je v '⛔ Vyriešené-vypnuté'; '↩ Vrátiť' ho vráti späť; konzola je čistá", async ({
   page,
 }) => {
   const chyby: string[] = [];
@@ -251,8 +251,9 @@ test("'📦 Nie je skladom' vyradí produkt z 'Nezrevidované', ukáže poznámk
   await page.getByTestId("pairing-review-filter-all").click();
   const kartaVsetky = page.getByTestId("pairing-review-card-E2E-PR-NENAJDENY");
   await expect(kartaVsetky).toBeVisible();
-  await expect(kartaVsetky.getByTestId("pairing-review-decision-badge-E2E-PR-NENAJDENY")).toHaveText("📦 Nie je skladom");
-  await expect(kartaVsetky.getByTestId("pairing-review-terminal-note-E2E-PR-NENAJDENY")).toContainText("nočná automatika");
+  await expect(kartaVsetky.getByTestId("pairing-review-decision-badge-E2E-PR-NENAJDENY")).toHaveText("📦 Dodávateľ nemá skladom");
+  await expect(kartaVsetky.getByTestId("pairing-review-terminal-note-E2E-PR-NENAJDENY")).toContainText("hodinový stavový zápis");
+  await expect(kartaVsetky.getByTestId("pairing-review-revert-E2E-PR-NENAJDENY")).toHaveText("Zrušiť značku");
 
   // issue 398 — nový "⛔ Vyriešené-vypnuté" filter ho zahŕňa.
   await page.getByTestId("pairing-review-filter-terminal").click();

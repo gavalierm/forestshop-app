@@ -121,7 +121,7 @@ describe("restock kandidáti — product_supplier_link_override (issue 565)", ()
     await seedProduct({ internalNote: null, override: OVERRIDE_URL, split: false });
     await seedBlanketSupplierStock(OVERRIDE_URL, "available");
 
-    const { picked } = await selectRestockCandidates(db, NOW);
+    const { picked } = await selectRestockCandidates(db, NOW, "stock");
     expect(picked.map((c) => c.variantCode)).toEqual(["OVR/L"]);
     expect(picked[0]?.supplierLink).toBe(OVERRIDE_URL);
   });
@@ -132,7 +132,7 @@ describe("restock kandidáti — product_supplier_link_override (issue 565)", ()
     await seedBlanketSupplierStock(NOTE_URL, "available");
     await seedBlanketSupplierStock(OVERRIDE_URL, "available");
 
-    const { picked } = await selectRestockCandidates(db, NOW);
+    const { picked } = await selectRestockCandidates(db, NOW, "stock");
     expect(picked.map((c) => c.variantCode)).toEqual(["OVR/L"]);
     expect(picked[0]?.supplierLink).toBe(OVERRIDE_URL);
   });
@@ -143,7 +143,7 @@ describe("restock kandidáti — product_supplier_link_override (issue 565)", ()
     await seedBlanketSupplierStock(OVERRIDE_URL, "available");
     await seedBlanketSupplierStock(SPLIT_URL, "available");
 
-    const { picked } = await selectRestockCandidates(db, NOW);
+    const { picked } = await selectRestockCandidates(db, NOW, "stock");
     expect(picked.map((c) => c.variantCode)).toEqual(["OVR/L"]);
     expect(picked[0]?.supplierLink).toBe(SPLIT_URL);
   });

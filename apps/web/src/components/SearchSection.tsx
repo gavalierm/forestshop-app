@@ -32,9 +32,10 @@ import { SectionShell } from "./section/SectionShell.js";
 // vedome nie) je zapísaný v návrhovom komentári na ticket, nie tu.
 const CAN_EDIT_ROLES: ReadonlySet<Me["role"]> = new Set(["admin", "manazer"]);
 
+// Rovnaké názvy ako tri platné dostupnosti v Shoptete (`shop-availability/states.ts`).
 const STATE_LABELS: Record<ProductDetailVariant["state"], string> = {
   sellable: "Skladom",
-  out_of_stock: "Vypredané",
+  out_of_stock: "Momentálne vypredané",
   discontinued: "Predaj skončil",
 };
 

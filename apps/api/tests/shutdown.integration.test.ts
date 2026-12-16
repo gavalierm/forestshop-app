@@ -37,7 +37,7 @@ describe("createShutdownHandler", () => {
     poolEnd = () => pool.end();
 
     server = createServer((_req, res) => res.end("ok"));
-    await new Promise<void>((resolve) => server?.listen(0, resolve));
+    await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
 
     const exit = vi.fn<(code: number) => void>();
     const handler = createShutdownHandler({ server, pool, exit });
@@ -63,7 +63,7 @@ describe("createShutdownHandler", () => {
     poolEnd = () => pool.end();
 
     server = createServer((_req, res) => res.end("ok"));
-    await new Promise<void>((resolve) => server?.listen(0, resolve));
+    await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
 
     const exit = vi.fn<(code: number) => void>();
     const handler = createShutdownHandler({ server, pool, exit });
@@ -100,7 +100,7 @@ describe("createShutdownHandler", () => {
       }, 150);
     });
     const { port } = await new Promise<{ port: number }>((resolve) => {
-      server?.listen(0, () => {
+      server?.listen(0, "127.0.0.1", () => {
         const address = server?.address();
         resolve({ port: typeof address === "object" && address !== null ? address.port : 0 });
       });

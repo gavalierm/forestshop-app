@@ -3964,7 +3964,7 @@ a.upozornenie-title:hover {
   color: var(--fs-ink-muted);
 }
 /* issue 398 — vysvetlenie pod terminálnym odznakom (unavailable/discontinued),
-   že reálne prepnutie na eshope robí nočná automatika, nie táto obrazovka. */
+   že reálne prepnutie na eshope robí hodinový stavový zápis, nie táto obrazovka. */
 .pairing-review-terminal-note {
   font-size: var(--fs-text-xs);
   color: var(--fs-ink-faint);

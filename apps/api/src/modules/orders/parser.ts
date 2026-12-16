@@ -5,12 +5,8 @@
 // issue 237: zdieľaný Shoptet-čiarkový money parser (`totalPriceWithVat`
 // nižšie) — rovnaká logika, akú katalógový import už používa pre
 // `price`/`standardPrice`/…, žiadna nová duplicitná implementácia.
+import { decodeShoptetExport } from "../catalog/csv.js";
 import { parseDecimalComma } from "../catalog/money.js";
-
-export function decodeCp1250(body: Buffer): string {
-  // Node 24 má plné ICU, takže windows-1250 je vstavané — žiadna závislosť navyše.
-  return new TextDecoder("windows-1250").decode(body);
-}
 
 export function* parseDelimited(text: string, delimiter = ";"): Generator<string[]> {
   let field = "";
@@ -119,7 +115,7 @@ export interface ShoptetOrdersCsv {
 }
 
 export function parseShoptetOrdersCsv(body: Buffer): ShoptetOrdersCsv {
-  const text = decodeCp1250(body);
+  const text = decodeShoptetExport(body);
   const first = parseDelimited(text).next();
   const columns: readonly string[] = first.done === true ? [] : first.value;
 

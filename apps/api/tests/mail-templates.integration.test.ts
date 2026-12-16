@@ -175,3 +175,22 @@ it("migrácia doplní číslo objednávky do upraveného znenia „s návrhom n�
     "Produkt **{{nazov_tovaru}}** z vašej objednávky č. **{{cislo_objednavky}}** je momentálne **nedostupný**.\n\nDajte nám prosím vedieť.",
   );
 });
+
+it("migrácia doplní odkaz na objednávku do upraveného znenia „s návrhom náhrady“, ostatný text nechá", async () => {
+  const { db } = await boot("manazer");
+  const migration = await readFile(new URL("../drizzle/0072_order_link_in_alternative_mail.sql", import.meta.url), "utf8");
+  await db.insert(mailTemplates).values({
+    key: "nedostupne_alternativa",
+    subject: "Alternatívy č. {{cislo_objednavky}}",
+    body: "Dajte nám prosím vedieť.\n\nĎakujeme vám za dôveru.\n\nS pozdravom",
+    updatedAt: new Date("2026-09-08T08:38:23Z"),
+  });
+  // Dvakrát: opakované spustenie nesmie odkaz zdvojiť.
+  await db.execute(sql.raw(migration));
+  await db.execute(sql.raw(migration));
+  const template = await resolveTemplate(db, "nedostupne_alternativa");
+  expect(template.subject).toBe("Alternatívy č. {{cislo_objednavky}}");
+  expect(template.body).toBe(
+    "Dajte nám prosím vedieť.\n\nDetail objednávky si pozriete na {{odkaz_objednavky}} — stačí zadať číslo objednávky a váš e-mail.\n\nĎakujeme vám za dôveru.\n\nS pozdravom",
+  );
+});

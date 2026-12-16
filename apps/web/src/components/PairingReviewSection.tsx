@@ -14,6 +14,7 @@ import { useLoadMore } from "../useLoadMore.js";
 import { PairingReviewCard } from "./PairingReviewCard.js";
 import { PairingSearchFixTab } from "./PairingSearchFixTab.js";
 import { SectionShell } from "./section/SectionShell.js";
+import { SupplierWarehouseSetting } from "./SupplierWarehouseSetting.js";
 
 // issue 387 E5: "Eshop → Párovanie" — čítacia obrazovka (karty + filtre) nad
 // tým, čo E3 (gather)/E4 (verify) zozbierali. Design komentár na tickete
@@ -253,8 +254,8 @@ export function PairingReviewSection({ role, onSessionExpired }: { readonly role
       <p>
         Produkty bez napárovaného odkazu na dodávateľa — vľavo náš produkt, vpravo najlepší nájdený kandidát (ak ho
         appka u dodávateľa s automatickým vyhľadávaním našla). Na karte priamo potvrdíš navrhnutý odkaz, vyberieš
-        iného kandidáta alebo zadáš vlastnú URL, prípadne označíš produkt ako „Nie je skladom“/„Už sa nebude
-        predávať“.
+        iného kandidáta alebo zadáš vlastnú URL, prípadne označíš produkt ako „Dodávateľ nemá skladom“/„Predaj
+        skončil“.
       </p>
 
       <div className="pairing-review-progress" data-testid="pairing-review-progress">
@@ -316,6 +317,9 @@ export function PairingReviewSection({ role, onSessionExpired }: { readonly role
           {loadMoreState.loadingMore ? "Načítavam…" : `Načítať ďalšie (${String(Math.min(PAGE_SIZE, total - items.length))})`}
         </button>
       )}
+
+      {/* Sklad dodávateľov pre zápis stavov z tejto obrazovky do Shoptetu (e-shop s viacerými skladmi). */}
+      <SupplierWarehouseSetting role={role} onSessionExpired={onSessionExpired} />
     </SectionShell>
   );
 }

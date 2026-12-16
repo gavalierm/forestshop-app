@@ -37,6 +37,25 @@ export const upozornenieType = pgEnum("upozornenie_type", [
   // vynechané položky objednávok (`orders/skipped-upozornenia.ts`). ZNOVA-
   // OHLÁSITEĽNÁ kategória, najbližší dobrý import kartu zatvorí.
   "import_shoptet",
+  // E-shop má viac skladov a appka nevie, ktorý je sklad dodávateľov — spätný
+  // zápis stavov sa zastavil (`shoptet-writeback/run-state-writeback.ts`).
+  // ZNOVA-OHLÁSITEĽNÁ kategória, najbližší povolený zápis kartu zatvorí.
+  "sklad_dodavatelov",
+  // Veľkosť vypnutá (zásoba klesla na 0), hoci ju dodávateľ v tom čase
+  // potvrdene mal — „Vypredané → Skladom" ju nezapne, operátor posúdi
+  // (rozhodnutie majiteľa 3. 12. 2026, `restock/manual-off.ts`).
+  // ZNOVA-OHLÁSITEĽNÁ kategória (#268 rodina), dedupKey
+  // `velkost-vypnuta:<code>`; karta sa sama zatvorí, keď variant znova prejde
+  // do `sellable` alebo `discontinued`. „✓ Vybavené" na tejto karte zruší
+  // značku `variant.manual_off_at` (rozhodnutie majiteľa 6. 12. 2026,
+  // `resolveUpozornenie`) — restock ju potom smie zapnúť.
+  "velkost_vypnuta",
+  // „Predaj skončil" pri produkte, ktorý má kusy v sklade predajne: appka
+  // zapísala iba 0 v sklade dodávateľov, nič neskryla a rozhodnutie čaká
+  // (`shoptet-writeback/select-states.ts`). dedupKey
+  // `predaj-skoncil-kusy:<productKey>`; stavový zápis kartu zatvorí sám, keď
+  // import ukáže, že predajňa kusy nemá („dokončené po doprodaní").
+  "predaj_skoncil_kusy",
 ]);
 export const upozornenieSource = pgEnum("upozornenie_source", ["vlastne", "appka"]);
 

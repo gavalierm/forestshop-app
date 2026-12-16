@@ -108,6 +108,10 @@ paths:
   produkčného rozsahu presne ako `787_878_100`), `787_878_102`
   (`TEST_RUN_NOW_TALLY_LOCK_KEY`, `tests/scheduler-shoptet-tally.integration.test.ts`,
   issue 598), `787_878_010` (`SHOP_SITEMAP_RUN_LOCK_KEY`, issue 402),
+  `787_878_011` (`STOCK_WRITE_LOCK_KEY`, `shoptet-writeback/supplier-warehouse.ts`
+  — spoločný zámok zápisu zásoby do Shoptetu: restock ho berie VNÚTRI
+  `RESTOCK_RUN_LOCK_KEY`, stavový zápis sám; poradie zámkov je preto vždy
+  restock → zásoba, nikdy naopak),
   `787_878_004` (`POSTA_UNCOLLECTED_RUN_LOCK_KEY`, `posta-uncollected/run.ts`,
   issue 172 — pozri nižšie), `787_878_005` (`ORDER_REMINDER_RUN_LOCK_KEY`,
   `order-reminder/constants.ts`, issue 173), `787_878_006`

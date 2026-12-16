@@ -1,6 +1,7 @@
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
-import { upozornenie } from "../../db/schema.js";
+import { pairingDecisions, upozornenie, variants } from "../../db/schema.js";
+import { record } from "../audit/service.js";
 import type { UpozornenieSourceValue, UpozornenieTypeValue } from "./queries.js";
 
 // `Pick<Database, ...>` (rovnaký dôvod ako `audit/service.ts`'s
@@ -23,6 +24,15 @@ export interface UpsertUpozornenieInput {
   readonly dedupKey?: string | null;
   readonly dueAt?: Date | null;
   readonly createdByUserId?: string | null;
+  // Karta, ktorú človek vybavil, sa so zhodným obsahom (`details`) nezakladá
+  // znova — len karty obnovované pri každom behe, ktoré inak nemajú kedy
+  // „pominúť“ (kusy v predajni, prázdny sklad dodávateľov, staré 999999).
+  // Zmenený obsah kartu založí znova. `{ since }` = preskočí sa len karta
+  // založená v tom okamihu alebo neskôr (karta „kusy v predajni“: od
+  // posledného uloženia rozhodnutia, nové obdobie rozhodnutia ju založí
+  // znova); `true` = bez časovej hranice. Predvolene vypnuté (ostatné typy sa
+  // zakladajú znova vždy).
+  readonly skipIfResolvedSame?: true | { readonly since: Date };
   readonly now: Date;
 }
 
@@ -53,6 +63,33 @@ export interface UpozornenieWriteResult {
 // vždy nový riadok, presne ako predtým.
 export async function upsertUpozornenie(db: UpozornenieExecutor, input: UpsertUpozornenieInput): Promise<UpozornenieWriteResult> {
   const dedupKey = input.dedupKey ?? null;
+  if (input.skipIfResolvedSame !== undefined && dedupKey !== null) {
+    // Posledná karta s týmto kľúčom: vybavená človekom (`resolvedByUserId`,
+    // nie systémom) so zhodným obsahom, založená od `since` = nič nové.
+    // Otvorená karta sa obnoví ako vždy.
+    const since = input.skipIfResolvedSame === true ? null : input.skipIfResolvedSame.since;
+    const [last] = await db
+      .select({
+        id: upozornenie.id,
+        details: upozornenie.details,
+        createdAt: upozornenie.createdAt,
+        resolvedAt: upozornenie.resolvedAt,
+        resolvedByUserId: upozornenie.resolvedByUserId,
+      })
+      .from(upozornenie)
+      .where(eq(upozornenie.dedupKey, dedupKey))
+      .orderBy(desc(upozornenie.createdAt))
+      .limit(1);
+    if (
+      last !== undefined &&
+      last.resolvedAt !== null &&
+      last.resolvedByUserId !== null &&
+      last.details === (input.details ?? "") &&
+      (since === null || last.createdAt >= since)
+    ) {
+      return { id: last.id };
+    }
+  }
   const [row] = await db
     .insert(upozornenie)
     .values({
@@ -168,18 +205,172 @@ export interface ResolveInput {
   readonly now: Date;
 }
 
+/** dedupKey karty `velkost_vypnuta` je `velkost-vypnuta:<kód variantu>` (`restock/manual-off.ts`). */
+export const VELKOST_VYPNUTA_DEDUP_PREFIX = "velkost-vypnuta:";
+/** dedupKey karty `velkost_vypnuta` pre PRODUKT so značkou „Dodávateľ nemá skladom",
+ * ktorý dodávateľ znova má (`restock/switch-off.ts`): `produkt-nema:<productKey>`. */
+export const PRODUKT_ZNACKA_DEDUP_PREFIX = "produkt-nema:";
+/** dedupKey karty `predaj_skoncil_kusy` (Predaj skončil pri kusoch v predajni,
+ * `shoptet-writeback/sale-ended-shop-stock.ts`): `predaj-skoncil-kusy:<productKey>`. */
+export const SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX = "predaj-skoncil-kusy:";
+
+type PairingDecisionStatus = (typeof pairingDecisions.$inferSelect)["status"];
+
+// Rozhodnutia Párovania, z ktorých vznikajú karty produktu `produkt-nema:` a `predaj-skoncil-kusy:`.
+const PRODUCT_CARD_DECISIONS: readonly PairingDecisionStatus[] = ["unavailable", "discontinued"];
+
+/**
+ * Karty produktu „dodávateľ ho znova má" (`produkt-nema:<produkt>`) a
+ * „Predaj skončil, kusy v predajni" (`predaj-skoncil-kusy:<produkt>`) platia
+ * len pri rozhodnutí, z ktorého vznikli. Keď sa rozhodnutie zmení z „Dodávateľ
+ * nemá skladom" alebo „Predaj skončil" na akékoľvek iné alebo sa zruší
+ * (`nextStatus` `null`), obe sa zatvoria. Jediné miesto pre zápis rozhodnutia
+ * (`pairing-review/decisions.ts`) aj jeho zrušenie (`revertPairingDecisionRow`).
+ */
+export async function closeProductDecisionCards(
+  tx: UpozornenieExecutor,
+  input: { readonly productKey: string; readonly previousStatus: PairingDecisionStatus | null; readonly nextStatus: PairingDecisionStatus | null; readonly now: Date },
+): Promise<void> {
+  if (input.previousStatus === null || input.previousStatus === input.nextStatus || !PRODUCT_CARD_DECISIONS.includes(input.previousStatus)) return;
+  for (const prefix of [PRODUKT_ZNACKA_DEDUP_PREFIX, SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX]) {
+    await autoResolveByDedupKey(tx, `${prefix}${input.productKey}`, input.now);
+  }
+}
+
+/**
+ * „↩ Vrátiť" / „Zrušiť značku" (rozhodnutie Párovania): zmaže rozhodnutie
+ * produktu (`onlyStatus` = len rozhodnutie s týmto stavom) a zapíše audit.
+ * Zámerne NEMAŽE odkaz v `product_supplier_link_override` (design komentár
+ * na tickete) — človek ho môže chcieť ponechať aj po vrátení rozhodnutia späť
+ * na "nezrevidované". Idempotentné: produkt bez (takého) rozhodnutia
+ * (dvojklik / zastaraná karta) je no-op, nikdy chyba — nič sa nezmenilo, takže
+ * sa ani nepíše audit záznam (rovnaký princíp ako "audit `entity` = to, čo sa
+ * REÁLNE mutuje", `.claude/rules/orders.md`). Volá ho `setPairingDecision`
+ * (`pairing-review/decisions.ts`) aj „✓ Vybavené" na karte produktu, ktorý
+ * dodávateľ znova má (`resolveUpozornenie`) — preto je tu, nie v Párovaní
+ * (bez kruhového importu). Zrušená značka produktu zatvorí aj jeho karty
+ * (`closeProductDecisionCards`) — bez značky už nie sú pravdivé.
+ */
+export async function revertPairingDecisionRow(
+  tx: Pick<Database, "delete" | "insert" | "select" | "update">,
+  input: { readonly productKey: string; readonly actorUserId: string; readonly now: Date; readonly onlyStatus?: PairingDecisionStatus },
+): Promise<void> {
+  const [previous] = await tx
+    .select({ status: pairingDecisions.status, url: pairingDecisions.url })
+    .from(pairingDecisions)
+    .where(eq(pairingDecisions.productKey, input.productKey))
+    .limit(1);
+  if (previous === undefined) return;
+  if (input.onlyStatus !== undefined && previous.status !== input.onlyStatus) return;
+
+  await tx.delete(pairingDecisions).where(eq(pairingDecisions.productKey, input.productKey));
+  await closeProductDecisionCards(tx, { productKey: input.productKey, previousStatus: previous.status, nextStatus: null, now: input.now });
+  await record(tx, {
+    at: input.now,
+    actorUserId: input.actorUserId,
+    action: "pairing_decision.reverted",
+    entity: "pairing_decision",
+    entityId: input.productKey,
+    data: { productKey: input.productKey, previousStatus: previous.status, previousUrl: previous.url },
+  });
+}
+
+type MarkExecutor = Pick<Database, "select" | "update">;
+
+/**
+ * „Zrušiť značku" veľkosti (tlačidlo v Párovaní aj „✓ Vybavené" na karte
+ * `velkost_vypnuta`, rozhodnutie majiteľa 6. a 16. 12. 2026): zruší
+ * `variant.manual_off_at`, takže automatika veľkosť pri najbližšom behu znova
+ * riadi podľa dodávateľa. Variant zamkne (`FOR UPDATE`) — volajúci zamyká
+ * variant PRED kartou, v rovnakom poradí ako katalógový import.
+ */
+async function clearManualOffMark(tx: MarkExecutor, code: string): Promise<void> {
+  await tx.update(variants).set({ manualOffAt: null, manualOffSyncedAt: null }).where(eq(variants.code, code));
+}
+
+/**
+ * Tlačidlo „Zrušiť značku" veľkosti (`pairing-review/size-marks.ts`): tá istá
+ * cesta ako „✓ Vybavené" — zruší značku a zároveň vybaví otvorenú kartu
+ * `velkost-vypnuta:<kód>`, ak existuje. Beží v transakcii volajúceho, ktorý
+ * variant už zamkol (`FOR UPDATE`) — variant pred kartou. Vracia, či sa
+ * niečo zmenilo (značka alebo karta).
+ */
+export async function clearSizeMark(tx: MarkExecutor, input: { readonly code: string; readonly resolvedByUserId: string; readonly now: Date }): Promise<boolean> {
+  const [card] = await tx
+    .select({ id: upozornenie.id, seenAt: upozornenie.seenAt })
+    .from(upozornenie)
+    .where(and(eq(upozornenie.dedupKey, `${VELKOST_VYPNUTA_DEDUP_PREFIX}${input.code}`), isNull(upozornenie.resolvedAt)))
+    .limit(1)
+    .for("update");
+  if (card !== undefined) {
+    await tx
+      .update(upozornenie)
+      .set({ resolvedAt: input.now, resolvedByUserId: input.resolvedByUserId, seenAt: card.seenAt ?? input.now })
+      .where(eq(upozornenie.id, card.id));
+  }
+  const cleared = await tx
+    .update(variants)
+    .set({ manualOffAt: null, manualOffSyncedAt: null })
+    .where(and(eq(variants.code, input.code), isNotNull(variants.manualOffAt)))
+    .returning({ code: variants.code });
+  return card !== undefined || cleared.length > 0;
+}
+
 // Vyriešenie si "vidí" kartu zároveň (`seenAt`, ak ešte nebola) — obsluha,
 // ktorá klikla "Vybavené", kartu tým pádom videla, aj keby predtým bola ešte
 // "Nové" (COALESCE zachová PÔVODNÝ čas videnia, ak už existoval).
+//
+// Karta `velkost_vypnuta` (rozhodnutie majiteľa 6. 12. 2026): „✓ Vybavené"
+// znamená „veľkosť sa smie znova predávať" — v TEJ ISTEJ transakcii zruší
+// značku `variant.manual_off_at` veľkosti z dedupKey, takže ju „Vypredané →
+// Skladom" pri najbližšom behu zapne. Len pri prechode z nevybavenej na
+// vybavenú (opakované vybavenie starej karty nezruší značku novšej) a LEN pri
+// tomto type — iné karty variant nemenia. Riadok karty sa zamkne (`FOR
+// UPDATE`), aby dve súbežné vybavenia nevideli obe „nevybavená". Variant sa
+// zamyká PRED kartou — v rovnakom poradí ako katalógový import (najprv
+// varianty, potom karty v `restock/manual-off.ts`), inak by vybavenie počas
+// importu mohlo s ním uviaznuť (deadlock). Typ ani dedupKey karty sa nemenia.
 export async function resolveUpozornenie(db: Database, input: ResolveInput): Promise<boolean> {
-  const [row] = await db.select({ seenAt: upozornenie.seenAt }).from(upozornenie).where(eq(upozornenie.id, input.id)).limit(1);
-  if (row === undefined) return false;
-  const result = await db
-    .update(upozornenie)
-    .set({ resolvedAt: input.now, resolvedByUserId: input.resolvedByUserId, seenAt: row.seenAt ?? input.now })
-    .where(eq(upozornenie.id, input.id))
-    .returning({ id: upozornenie.id });
-  return result.length > 0;
+  return db.transaction(async (tx) => {
+    const [card] = await tx
+      .select({ type: upozornenie.type, dedupKey: upozornenie.dedupKey })
+      .from(upozornenie)
+      .where(eq(upozornenie.id, input.id))
+      .limit(1);
+    if (card === undefined) return false;
+    const manualOffCode =
+      card.type === "velkost_vypnuta" && card.dedupKey?.startsWith(VELKOST_VYPNUTA_DEDUP_PREFIX) === true
+        ? card.dedupKey.slice(VELKOST_VYPNUTA_DEDUP_PREFIX.length)
+        : null;
+    const productMarkKey =
+      card.type === "velkost_vypnuta" && card.dedupKey?.startsWith(PRODUKT_ZNACKA_DEDUP_PREFIX) === true
+        ? card.dedupKey.slice(PRODUKT_ZNACKA_DEDUP_PREFIX.length)
+        : null;
+    if (manualOffCode !== null) {
+      await tx.select({ code: variants.code }).from(variants).where(eq(variants.code, manualOffCode)).for("update");
+    }
+    const [row] = await tx
+      .select({ seenAt: upozornenie.seenAt, resolvedAt: upozornenie.resolvedAt })
+      .from(upozornenie)
+      .where(eq(upozornenie.id, input.id))
+      .limit(1)
+      .for("update");
+    if (row === undefined) return false;
+    const result = await tx
+      .update(upozornenie)
+      .set({ resolvedAt: input.now, resolvedByUserId: input.resolvedByUserId, seenAt: row.seenAt ?? input.now })
+      .where(eq(upozornenie.id, input.id))
+      .returning({ id: upozornenie.id });
+    if (manualOffCode !== null && row.resolvedAt === null) await clearManualOffMark(tx, manualOffCode);
+    // Karta produktu so značkou „Dodávateľ nemá skladom", ktorý dodávateľ znova
+    // má: „✓ Vybavené" = „Zrušiť značku" produktu (vráti rozhodnutie Párovania,
+    // automatika ho potom riadi). Len rozhodnutie `unavailable` — iné (napr.
+    // medzičasom „Predaj skončil") ostáva.
+    if (productMarkKey !== null && row.resolvedAt === null) {
+      await revertPairingDecisionRow(tx, { productKey: productMarkKey, actorUserId: input.resolvedByUserId, now: input.now, onlyStatus: "unavailable" });
+    }
+    return result.length > 0;
+  });
 }
 
 export interface PostponeInput {
