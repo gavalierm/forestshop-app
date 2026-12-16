@@ -564,6 +564,7 @@ export async function ingestCatalog(
         byteSize,
         rowCount,
         columns: [...columns],
+        stockWarehouses: stockWarehousesFromColumns(columns),
         verdict: "rejected",
         rejectionReason: reason,
         rawPath,
