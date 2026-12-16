@@ -62,7 +62,16 @@ interface StockShapeState {
   readonly newerDifferent: readonly (readonly string[] | null)[];
   // Prečo tvar e-shopu nie je istý; `null` = istý (zápis smie ísť).
   readonly uncertain: string | null;
+  // Čas poslednej kontroly exportu (`coalesce(last_confirmed_at, fetched_at)`).
+  readonly latestCheckedAt: Date | null;
 }
+
+// Import katalógu beží každú hodinu (`catalogImportJob`). Posledná kontrola
+// staršia než tri cykly = sťahovanie zlyháva (výpadok, blok Shoptetu, zmenená
+// adresa exportu po pridaní skladu) a tvar e-shopu nie je istý.
+export const STOCK_SHAPE_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+const STALE =
+  "Zoznam produktov zo Shoptetu sa už viac ako 3 hodiny nepodarilo stiahnuť, takže appka nevie isto, koľko skladov e-shop teraz má. Aby nevynulovala zásobu predajne, stavy produktov do Shoptetu nezapisuje; zápis sa obnoví po ďalšom úspešnom stiahnutí zoznamu produktov."
 
 const LATEST_REJECTED =
   "Posledný zoznam produktov zo Shoptetu appka odmietla (pozri kartu o odmietnutom importe), takže nevie isto, koľko skladov e-shop teraz má. Aby nevynulovala zásobu predajne, stavy produktov do Shoptetu nezapisuje, kým sa ďalší zoznam produktov neprijme. Ak bol v Shoptete pridaný alebo premenovaný sklad, nastavte sklad dodávateľov v appke: Párovanie → Sklad dodávateľov.";
@@ -76,14 +85,19 @@ async function stockShapeState(db: SelectExecutor): Promise<StockShapeState> {
     .where(eq(catalogSnapshots.verdict, "accepted"))
     .orderBy(desc(catalogSnapshots.fetchedAt), desc(catalogSnapshots.id))
     .limit(1);
-  if (accepted === undefined) return { lastAccepted: { kind: "none" }, newerDifferent: [], uncertain: null };
+  if (accepted === undefined) return { lastAccepted: { kind: "none" }, newerDifferent: [], uncertain: null, latestCheckedAt: null };
   // Posledná KONTROLA exportu: nový export (prijatý či odmietnutý) aj duplicitné
   // stiahnutie, ktoré posúva `last_confirmed_at` už prijatého riadku. Zápis
   // smie ísť, len keď posledná kontrola prešla a jej tvar je tvar posledného
   // prijatého — odmietnutý export (aj nečitateľný, bez hlavičky) môže byť
   // e-shop s novým skladom, duplikát staršieho exportu iný tvar e-shopu.
   const [latest] = await db
-    .select({ id: catalogSnapshots.id, verdict: catalogSnapshots.verdict, stockWarehouses: catalogSnapshots.stockWarehouses })
+    .select({
+      id: catalogSnapshots.id,
+      verdict: catalogSnapshots.verdict,
+      stockWarehouses: catalogSnapshots.stockWarehouses,
+      checkedAt: sql<Date>`coalesce(${catalogSnapshots.lastConfirmedAt}, ${catalogSnapshots.fetchedAt})`.mapWith(catalogSnapshots.fetchedAt),
+    })
     .from(catalogSnapshots)
     .orderBy(
       desc(sql`coalesce(${catalogSnapshots.lastConfirmedAt}, ${catalogSnapshots.fetchedAt})`),
@@ -104,6 +118,7 @@ async function stockShapeState(db: SelectExecutor): Promise<StockShapeState> {
     lastAccepted: shapeOf(accepted.stockWarehouses),
     newerDifferent: newer.map((r) => r.stockWarehouses).filter((w) => !sameWarehouses(w, accepted.stockWarehouses)),
     uncertain,
+    latestCheckedAt: latest?.checkedAt ?? null,
   };
 }
 
@@ -151,7 +166,7 @@ export type StateStockColumnDecision = { readonly ok: true; readonly column: Sta
  * nastavený a posledný prijatý export ho obsahuje. Inak (aj bez prijatého
  * exportu) sa nezapisuje nič — nikdy `stock`, nikdy iný sklad.
  */
-export async function resolveStateStockColumn(db: SelectExecutor): Promise<StateStockColumnDecision> {
+export async function resolveStateStockColumn(db: SelectExecutor, now: Date): Promise<StateStockColumnDecision> {
   const state = await stockShapeState(db);
   const shape = state.lastAccepted;
   if (shape.kind === "none") {
@@ -162,6 +177,9 @@ export async function resolveStateStockColumn(db: SelectExecutor): Promise<State
     };
   }
   if (state.uncertain !== null) return { ok: false, reason: state.uncertain };
+  if (state.latestCheckedAt !== null && now.getTime() - state.latestCheckedAt.getTime() > STOCK_SHAPE_MAX_AGE_MS) {
+    return { ok: false, reason: STALE };
+  }
   if (shape.kind === "single") return { ok: true, column: "stock" };
   const sklady = shape.warehouses.join(", ");
   const name = await getSupplierWarehouseName(db);

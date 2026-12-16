@@ -48,7 +48,7 @@ export async function runShoptetStateWriteback(
   // predajňu) a karta to oznámi hneď, nie až pri prvom rozhodnutí. Ako
   // zlyhanie (`stopped`) sa beh hlási len vtedy, keď naozaj čaká zápis —
   // bez čakajúcich rozhodnutí by Plánovač inak hlásil chybu každú hodinu.
-  const stockColumn = await resolveStateStockColumn(db);
+  const stockColumn = await resolveStateStockColumn(db, now);
   if (stockColumn.ok) {
     await resolveSupplierWarehouseCard(db, now);
   } else {

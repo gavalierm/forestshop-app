@@ -411,7 +411,8 @@ paths:
   zápis ide, len keď posledná kontrola je prijatý export s tvarom posledného
   prijatého. Odmietnutý export (aj nečitateľný bez hlavičky) alebo duplikát
   staršieho exportu s iným tvarom → zastaviť, aj pri jednom sklade (môže to
-  byť e-shop s novým skladom). Výber názvu v nastavení ponúka aj sklady
+  byť e-shop s novým skladom). Posledná kontrola staršia než 3 hodiny
+  (`STOCK_SHAPE_MAX_AGE_MS`, sťahovanie zlyháva) → zastaviť. Výber názvu v nastavení ponúka aj sklady
   novších odmietnutých exportov (premenovaný sklad), a
   z nastavenia `supplier_warehouse_settings.name` (Párovanie → Sklad
   dodávateľov, `GET/PUT /api/pairing-review/supplier-warehouse`): jeden sklad →
