@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, expect, it } from "vitest";
-import { auditEvents, users, variants } from "../src/db/schema.js";
+import { auditEvents, pairingDecisions, users, variants } from "../src/db/schema.js";
 import { createApp } from "../src/http/app.js";
 import { resetLoginRateLimit } from "../src/http/login-rate-limit.js";
 import { hashPassword } from "../src/modules/auth/passwords.js";
@@ -47,15 +47,21 @@ function mark(app: ReturnType<typeof createApp>, cookie: string, productKey: str
   });
 }
 
-it("GET .../sizes vráti veľkosti produktu so značkou; bez prihlásenia 401", async () => {
-  const { app, cookie } = await boot("citanie");
+it("GET .../sizes vráti veľkosti produktu so značkou, pôvodom značky a rozhodnutím produktu; bez prihlásenia 401", async () => {
+  const { app, cookie, db } = await boot("citanie");
   expect((await app.request("/api/pairing-review/SZ/sizes")).status).toBe(401);
+  // Ručné vypnutie v Shoptete: import ho zapíše so synced = značka.
+  const at = new Date("2026-12-16T10:00:00Z");
+  await db.update(variants).set({ manualOffAt: at, manualOffSyncedAt: at }).where(eq(variants.code, "SZ/M"));
+  const [user] = await db.select({ id: users.id }).from(users);
+  if (user === undefined) throw new Error("používateľ chýba");
+  await db.insert(pairingDecisions).values({ productKey: "SZ", status: "unavailable", url: null, decidedBy: user.id, decidedAt: at, updatedAt: at });
   const res = await app.request("/api/pairing-review/SZ/sizes", { headers: { cookie } });
   expect(res.status).toBe(200);
-  const body = (await res.json()) as { readonly sizes: readonly { readonly code: string; readonly marked: boolean }[] };
-  expect(body.sizes.map((s) => [s.code, s.marked])).toEqual([
-    ["SZ/L", false],
-    ["SZ/M", false],
+  const body = (await res.json()) as { readonly sizes: readonly { readonly code: string; readonly marked: boolean; readonly markedInShoptet: boolean; readonly productDecision: string | null }[] };
+  expect(body.sizes.map((s) => [s.code, s.marked, s.markedInShoptet, s.productDecision])).toEqual([
+    ["SZ/L", false, false, "unavailable"],
+    ["SZ/M", true, true, "unavailable"],
   ]);
 });
 

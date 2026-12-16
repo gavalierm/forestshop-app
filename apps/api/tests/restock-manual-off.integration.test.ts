@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import { afterEach, expect, it, vi } from "vitest";
-import { pairingDecisions, productSupplierLinkOverrides, restockEvents, shopProductUrl, supplierStock, upozornenie, users, variants } from "../src/db/schema.js";
+import { pairingDecisions, productSupplierLinkOverrides, restockEvents, restockManualOffBaseline, shopProductUrl, supplierStock, upozornenie, users, variants } from "../src/db/schema.js";
 import { ingestCatalog, type ExportFetcher } from "../src/modules/catalog/ingest.js";
 import { DEFAULT_SNAPSHOT_LIMITS } from "../src/modules/catalog/validation.js";
 import { selectRestockCandidates } from "../src/modules/restock/queries.js";
-import { runRestock } from "../src/modules/restock/run.js";
+import { runRestock, setRestockEnabled } from "../src/modules/restock/run.js";
 import type { ShoptetImportConfig } from "../src/modules/shoptet-writeback/config.js";
 import { resolveUpozornenie } from "../src/modules/upozornenia/service.js";
 import { withCleanDb } from "./helpers/db.js";
@@ -154,7 +154,8 @@ it("veľkosť vypnutá, hoci ju dodávateľ má: značka + karta, restock ju nez
 });
 
 // Spoločná príprava pre ďalšie testy: čistá DB, import fixtúry, čítanie variantu.
-async function setup(): Promise<{
+// Automatika je predvolene zapnutá — východisko beží len pri nej.
+async function setup(options: { readonly restock?: boolean } = {}): Promise<{
   db: Awaited<ReturnType<typeof withCleanDb>>["db"];
   ingest: (body: Buffer, now: Date) => Promise<void>;
   variant: (code: string) => Promise<{ state: string; manualOffAt: Date | null } | undefined>;
@@ -165,6 +166,7 @@ async function setup(): Promise<{
   const { db } = ctx;
   const dir = await mkdtemp(join(tmpdir(), "forestshop-raw-"));
   rawDir = dir;
+  if (options.restock !== false) await setRestockEnabled(db, true, NOW1);
   return {
     db,
     ingest: async (body, now) => {
@@ -229,6 +231,38 @@ it("východisko: prvý import po nasadení označí vypredanú veľkosť, ktorú
   await ingest(withField(withField(soldOut, "4859/46", "stock", "6"), "4859/58", "variantVisibility", "0"), NOW3);
   expect(await variant("4859/58")).toEqual({ state: "discontinued", manualOffAt: null });
   expect((await card("4859/58"))?.resolvedAt).toEqual(NOW3);
+});
+
+// Recenzia 3, nález 1: východisko beží a spotrebuje sa len pri zapnutej
+// automatike — import pri vypnutej nič hromadne neoznačí. Bežný pokles zásoby
+// sa rozpozná aj pri vypnutej automatike.
+it("vypnutá automatika: import východisko nespraví ani nespotrebuje, pokles zásoby sa označí; po zapnutí ďalší import spraví východisko raz", async () => {
+  const { db, ingest, variant, card } = await setup({ restock: false });
+  await db.insert(supplierStock).values(["58", "60"].map((sizeLabel) => ({ ...SUPPLIER_ROW, sizeLabel, availability: "available" as const })));
+  const soldOut58 = withField(SELLING_58_60, "4859/58", "stock", "0");
+
+  await ingest(soldOut58, NOW1);
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  expect(await card("4859/58")).toBeUndefined();
+  expect(await db.select().from(restockManualOffBaseline)).toEqual([]);
+
+  // Skutočný pokles medzi dvoma importmi sa rozpozná aj pri vypnutej automatike.
+  const soldOutBoth = withField(soldOut58, "4859/60", "stock", "0");
+  await ingest(soldOutBoth, NOW2);
+  expect(await variant("4859/60")).toEqual({ state: "out_of_stock", manualOffAt: NOW2 });
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
+  expect(await db.select().from(restockManualOffBaseline)).toEqual([]);
+
+  // Zapnutie: ďalší import spraví východisko (58), ďalší už nie.
+  await setRestockEnabled(db, true, NOW2);
+  await ingest(withField(soldOutBoth, "4859/46", "stock", "6"), NOW3);
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: NOW3 });
+  expect((await card("4859/58"))?.details).toContain("už pri nasadení");
+  expect(await db.select({ id: restockManualOffBaseline.id }).from(restockManualOffBaseline)).toEqual([{ id: "default" }]);
+
+  await db.update(variants).set({ manualOffAt: null, manualOffSyncedAt: null }).where(eq(variants.code, "4859/58"));
+  await ingest(withField(soldOutBoth, "4859/46", "stock", "7"), new Date(NOW3.getTime() + 3_600_000));
+  expect(await variant("4859/58")).toEqual({ state: "out_of_stock", manualOffAt: null });
 });
 
 // Pokles zásoby po zápise „Nie je skladom" z Párovania je vlastné rozhodnutie
