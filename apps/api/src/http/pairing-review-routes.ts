@@ -11,7 +11,7 @@ import { listPairingVariantLinks, setPairingVariantLink } from "../modules/pairi
 import { SearchClient } from "../modules/pairing-search/client.js";
 import { createLiveSupplierInfoFetcher } from "../modules/pairing-search/live-detail-info.js";
 import { isStateWritebackEnabled, setStateWritebackEnabled } from "../modules/shoptet-writeback/state-writeback-settings.js";
-import { getSupplierWarehouseName, lastAcceptedStockShape, saveSupplierWarehouseName } from "../modules/shoptet-writeback/supplier-warehouse.js";
+import { getSupplierWarehouseName, knownWarehouses, lastAcceptedStockShape, saveSupplierWarehouseName } from "../modules/shoptet-writeback/supplier-warehouse.js";
 import { requireRole, requireUser, type AppBindings } from "./middleware.js";
 import { requireSameOrigin } from "./origin-check.js";
 
@@ -132,8 +132,10 @@ export function registerPairingReviewRoutes(app: Hono<AppBindings>, db: Database
   // vyššie (registrovaná PRED `:productKey`). GET vracia aj sklady z posledného
   // prijatého exportu, aby človek vybral presný názov.
   app.get("/api/pairing-review/supplier-warehouse", requireUser(db), async (c) => {
-    const [name, shape] = await Promise.all([getSupplierWarehouseName(db), lastAcceptedStockShape(db)]);
-    return c.json({ name, exportShape: shape.kind, exportWarehouses: shape.kind === "multi" ? shape.warehouses : [] });
+    // Sklady aj z novších ODMIETNUTÝCH exportov — po pridaní či premenovaní
+    // skladu sa nový názov dá vybrať skôr, než brána export prijme.
+    const [name, shape, known] = await Promise.all([getSupplierWarehouseName(db), lastAcceptedStockShape(db), knownWarehouses(db)]);
+    return c.json({ name, exportShape: known.length > 0 ? "multi" : shape.kind, exportWarehouses: known });
   });
 
   app.put(

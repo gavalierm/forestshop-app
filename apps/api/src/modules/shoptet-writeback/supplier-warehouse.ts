@@ -1,4 +1,4 @@
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, gt } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { catalogSnapshots, supplierWarehouseSettings } from "../../db/schema.js";
 import { log } from "../../logger.js";
@@ -35,20 +35,48 @@ export type ExportStockShape =
   | { readonly kind: "multi"; readonly warehouses: readonly string[] };
 
 /**
- * Tvar zásoby v POSLEDNOM PRIJATOM exporte katalógu. Poradie podľa poslednej
- * kontroly (`last_confirmed_at`, staršie riadky ho nemajú → `fetched_at`): aj
- * duplicitný import potvrdzuje, že e-shop práve teraz exportuje tento tvar.
+ * Tvar zásoby v POSLEDNOM PRIJATOM exporte katalógu, poradie podľa `fetched_at`
+ * (rovnako ako brána v `catalog/ingest.ts`). Nie podľa `last_confirmed_at`:
+ * duplicitné stiahnutie STARŠIEHO exportu (napr. jedného skladu) mu ho posunie
+ * a tvar by sa vrátil k `stock` = predajňa.
  */
 export async function lastAcceptedStockShape(db: SelectExecutor): Promise<ExportStockShape> {
-  const [row] = await db
-    .select({ stockWarehouses: catalogSnapshots.stockWarehouses })
+  return (await stockShapeState(db)).lastAccepted;
+}
+
+function shapeOf(warehouses: readonly string[] | null): ExportStockShape {
+  return warehouses === null || warehouses.length === 0 ? { kind: "single" } : { kind: "multi", warehouses };
+}
+
+function sameWarehouses(a: readonly string[] | null, b: readonly string[] | null): boolean {
+  const x = [...(a ?? [])].sort();
+  const y = [...(b ?? [])].sort();
+  return x.length === y.length && x.every((name, i) => name === y[i]);
+}
+
+interface StockShapeState {
+  readonly lastAccepted: ExportStockShape;
+  // Sklady odmietnutých exportov NOVŠÍCH než posledný prijatý, ktorých tvar sa
+  // od neho líši (pridaný či premenovaný sklad, kým ho brána neprijala).
+  readonly newerDifferent: readonly (readonly string[] | null)[];
+}
+
+async function stockShapeState(db: SelectExecutor): Promise<StockShapeState> {
+  const [accepted] = await db
+    .select({ fetchedAt: catalogSnapshots.fetchedAt, stockWarehouses: catalogSnapshots.stockWarehouses })
     .from(catalogSnapshots)
     .where(eq(catalogSnapshots.verdict, "accepted"))
-    .orderBy(desc(sql`coalesce(${catalogSnapshots.lastConfirmedAt}, ${catalogSnapshots.fetchedAt})`), desc(catalogSnapshots.id))
+    .orderBy(desc(catalogSnapshots.fetchedAt), desc(catalogSnapshots.id))
     .limit(1);
-  if (row === undefined) return { kind: "none" };
-  const warehouses = row.stockWarehouses ?? [];
-  return warehouses.length === 0 ? { kind: "single" } : { kind: "multi", warehouses };
+  if (accepted === undefined) return { lastAccepted: { kind: "none" }, newerDifferent: [] };
+  const newer = await db
+    .select({ stockWarehouses: catalogSnapshots.stockWarehouses })
+    .from(catalogSnapshots)
+    .where(gt(catalogSnapshots.fetchedAt, accepted.fetchedAt));
+  return {
+    lastAccepted: shapeOf(accepted.stockWarehouses),
+    newerDifferent: newer.map((r) => r.stockWarehouses).filter((w) => !sameWarehouses(w, accepted.stockWarehouses)),
+  };
 }
 
 export type SaveSupplierWarehouseResult = { readonly ok: true; readonly name: string | null } | { readonly ok: false; readonly error: string };
@@ -62,11 +90,14 @@ export async function saveSupplierWarehouseName(db: Database, rawName: string | 
   const trimmed = rawName?.trim() ?? "";
   const name = trimmed === "" ? null : trimmed;
   if (name !== null) {
-    const shape = await lastAcceptedStockShape(db);
-    if (shape.kind === "multi" && !shape.warehouses.includes(name)) {
+    // Povolené sú sklady posledného prijatého exportu AJ novších odmietnutých —
+    // po premenovaní skladu v Shoptete brána každý nový export odmietne, kým
+    // sa tu nenastaví NOVÝ názov; bez tohto by sa nedal uložiť (zamrznutie).
+    const known = await knownWarehouses(db);
+    if (known.length > 0 && !known.includes(name)) {
       return {
         ok: false,
-        error: `Sklad „${name}" v poslednom zozname produktov zo Shoptetu nie je. Vyberte jeden z: ${shape.warehouses.join(", ")}.`,
+        error: `Sklad „${name}" v posledných zoznamoch produktov zo Shoptetu nie je. Vyberte jeden z: ${known.join(", ")}.`,
       };
     }
   }
@@ -75,6 +106,13 @@ export async function saveSupplierWarehouseName(db: Database, rawName: string | 
     .values({ id: SUPPLIER_WAREHOUSE_SETTINGS_ID, name, updatedAt: now })
     .onConflictDoUpdate({ target: supplierWarehouseSettings.id, set: { name, updatedAt: now } });
   return { ok: true, name };
+}
+
+/** Sklady posledného prijatého exportu a novších odmietnutých, bez duplicít, v poradí výskytu. */
+export async function knownWarehouses(db: SelectExecutor): Promise<readonly string[]> {
+  const state = await stockShapeState(db);
+  const all = [...(state.lastAccepted.kind === "multi" ? state.lastAccepted.warehouses : []), ...state.newerDifferent.flatMap((w) => w ?? [])];
+  return [...new Set(all)];
 }
 
 export type StateStockColumnDecision = { readonly ok: true; readonly column: StateStockColumn } | { readonly ok: false; readonly reason: string };
@@ -86,12 +124,23 @@ export type StateStockColumnDecision = { readonly ok: true; readonly column: Sta
  * exportu) sa nezapisuje nič — nikdy `stock`, nikdy iný sklad.
  */
 export async function resolveStateStockColumn(db: SelectExecutor): Promise<StateStockColumnDecision> {
-  const shape = await lastAcceptedStockShape(db);
+  const state = await stockShapeState(db);
+  const shape = state.lastAccepted;
   if (shape.kind === "none") {
     return {
       ok: false,
       reason:
         "Appka ešte nemá žiadny prijatý zoznam produktov zo Shoptetu, takže nevie, koľko skladov e-shop má. Stavy produktov do Shoptetu nezapíše, kým sa zoznam produktov úspešne nenačíta.",
+    };
+  }
+  // Novší export s INÝMI skladmi bol odmietnutý (pridaný sklad, premenovanie,
+  // preklep v nastavení): e-shop už nemusí mať tvar posledného prijatého, takže
+  // ani `stock`, ani starý `stock:<sklad>` nie sú isté.
+  if (state.newerDifferent.length > 0) {
+    return {
+      ok: false,
+      reason:
+        "Shoptet poslal zoznam produktov s inými skladmi, než mal posledný prijatý, a appka ho odmietla (karta o odmietnutom importe). Kým sa nový zoznam produktov neprijme, appka stavy produktov do Shoptetu nezapisuje, aby nevynulovala zásobu predajne. Skontrolujte sklad dodávateľov v appke: Párovanie → Sklad dodávateľov.",
     };
   }
   if (shape.kind === "single") return { ok: true, column: "stock" };
@@ -118,7 +167,7 @@ export async function raiseSupplierWarehouseCard(db: Database, reason: string, n
     await upsertUpozornenie(db, {
       type: "sklad_dodavatelov",
       source: "appka",
-      title: "Stavy produktov sa nezapisujú do Shoptetu — chýba sklad dodávateľov",
+      title: "Stavy produktov sa nezapisujú do Shoptetu — sklad dodávateľov nie je istý",
       details: reason,
       link: "/?tab=pairing-review",
       dedupKey: SUPPLIER_WAREHOUSE_DEDUP_KEY,

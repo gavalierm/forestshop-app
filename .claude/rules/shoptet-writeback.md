@@ -406,7 +406,10 @@ paths:
   má stĺpce `stock:<sklad>`** (testovací Shoptet 14. 12. 2026: starý `stock` pri
   importe ide do PREDVOLENÉHO skladu = predajne). `resolveStateStockColumn`
   (`supplier-warehouse.ts`) rozhoduje z `catalog_snapshot.stock_warehouses`
-  posledného prijatého (poradie `coalesce(last_confirmed_at, fetched_at)`) a
+  posledného prijatého (poradie `fetched_at` ako brána katalógu, NIE
+  `last_confirmed_at` — duplikát staršieho exportu by vrátil `stock`), z
+  novších ODMIETNUTÝCH exportov (iné sklady → zastaviť; pridaný či premenovaný
+  sklad, kým ho brána neprijme) a
   z nastavenia `supplier_warehouse_settings.name` (Párovanie → Sklad
   dodávateľov, `GET/PUT /api/pairing-review/supplier-warehouse`): jeden sklad →
   `stock`; viac skladov + nastavený sklad, ktorý export má → `stock:<sklad>`;

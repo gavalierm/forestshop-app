@@ -79,7 +79,7 @@ export function SupplierWarehouseSetting({
   let shapeText = "";
   if (setting?.exportShape === "none") shapeText = "Zatiaľ nie je načítaný žiadny zoznam produktov zo Shoptetu.";
   else if (setting?.exportShape === "single") shapeText = "Posledný zoznam produktov zo Shoptetu má jeden sklad (stĺpec stock) — nastavenie sa zatiaľ nepoužíva.";
-  else if (setting?.exportShape === "multi") shapeText = `Sklady v poslednom zozname produktov zo Shoptetu: ${warehouses.join(", ")}`;
+  else if (setting?.exportShape === "multi") shapeText = `Sklady v posledných zoznamoch produktov zo Shoptetu: ${warehouses.join(", ")}`;
 
   return (
     <div className="card" data-testid="supplier-warehouse-setting">
