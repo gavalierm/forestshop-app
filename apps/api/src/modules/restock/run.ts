@@ -4,8 +4,9 @@
 // sklade iba zapína (999999).
 //
 // Toto je jediná automatizácia v appke, ktorá sama od seba ZAPISUJE do
-// e-shopu. Preto: vlastný Štart/Stop prepínač, strop na počet prepnutí,
-// advisory zámok proti dvom súbežným behom a záznam o KAŽDOM prepnutí.
+// e-shopu. Preto: vlastný Štart/Stop prepínač, spoločný strop na počet
+// zápisov (zapnutie aj vypnutie), advisory zámok proti dvom súbežným behom a
+// záznam o KAŽDOM prepnutí.
 
 import { eq, inArray } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
@@ -37,11 +38,14 @@ export type RestockRunResult =
   | {
       readonly status: "ok";
       readonly switched: number;
+      /** Veľkosti na zapnutie nad strop behu (čakajú na ďalší beh). */
       readonly overLimit: number;
       readonly codes: readonly string[];
       /** Vypnuté veľkosti (0 v sklade dodávateľov, len pri viacerých skladoch). */
       readonly switchedOff: number;
       readonly offCodes: readonly string[];
+      /** Veľkosti na vypnutie nad strop behu (strop je spoločný, zapínanie má prednosť). */
+      readonly offOverLimit: number;
       /** Zapnuté aj vypnuté veľkosti s iným ručným textom dostupnosti — appka
        * ho nemení, iba ohlási (rozhodnutie majiteľa 7. 12. 2026). */
       readonly customAvailabilityTextCodes: readonly string[];
@@ -58,6 +62,7 @@ export type RestockRunResult =
       readonly status: "failed";
       readonly attempted: number;
       readonly overLimit: number;
+      readonly offOverLimit: number;
       readonly errorDetail: string;
     };
 
@@ -118,10 +123,16 @@ async function runRestockWriteLocked(options: RunRestockOptions): Promise<Restoc
     log.info({ sizes: markCards.sizes, products: markCards.products }, "automatika: dodávateľ má veľkosti s ručnou značkou — nezapína ich, karta v Upozorneniach");
   }
 
+  // Jeden spoločný strop na beh (`limit`, rozhodnutie majiteľa 3. 8. 2026):
+  // prednosť má zapínanie, vypínanie dostane zvyšok. Počty nad strop sú vo
+  // výsledku behu (`overLimit`, `offOverLimit`).
   const selected = await selectRestockCandidates(db, now, column, limit);
   const { overLimit } = selected;
   const onCodes = new Set(selected.picked.map((candidate) => candidate.variantCode));
-  const off = stockColumn.ok ? await selectSwitchOffCandidates(db, now, stockColumn.column, limit) : { picked: [], overLimit: 0 };
+  const off = stockColumn.ok
+    ? await selectSwitchOffCandidates(db, now, stockColumn.column, Math.max(0, limit - selected.picked.length))
+    : { picked: [], overLimit: 0 };
+  const offOverLimit = off.overLimit;
   const offSelected = off.picked.filter((candidate) => !onCodes.has(candidate.variantCode));
   if (selected.picked.length === 0 && offSelected.length === 0) return { status: "nothing_to_do", overLimit: 0 };
   if (!stockColumn.ok) return { status: "stopped", reason: stockColumn.reason };
@@ -163,6 +174,7 @@ async function runRestockWriteLocked(options: RunRestockOptions): Promise<Restoc
       status: "failed",
       attempted,
       overLimit,
+      offOverLimit,
       errorDetail: outcome.errorDetail ?? "Import do Shoptetu zlyhal bez bližšieho popisu.",
     };
   }
@@ -185,7 +197,7 @@ async function runRestockWriteLocked(options: RunRestockOptions): Promise<Restoc
     await recordWrittenStock(tx, offPicked.map((candidate) => candidate.variantCode), soldOut.stock, stockColumn.column, writtenAt);
   });
   if (offPicked.length > 0) {
-    log.info({ offCodes: offPicked.map((candidate) => candidate.variantCode), overLimit: off.overLimit }, "automatika: dodávateľ veľkosti nemá — 0 v sklade dodávateľov");
+    log.info({ offCodes: offPicked.map((candidate) => candidate.variantCode), offOverLimit }, "automatika: dodávateľ veľkosti nemá — 0 v sklade dodávateľov");
   }
   const { customAvailabilityTextCodes, warnings } = await clearLegacyAvailabilityTexts(db, config, importToShoptet, [
     ...picked.map((candidate) => ({ code: candidate.variantCode, state: "selling" as const, preorder: candidate.reason === "preorder" })),
@@ -198,6 +210,7 @@ async function runRestockWriteLocked(options: RunRestockOptions): Promise<Restoc
     codes: picked.map((candidate) => candidate.variantCode),
     switchedOff: offPicked.length,
     offCodes: offPicked.map((candidate) => candidate.variantCode),
+    offOverLimit,
     customAvailabilityTextCodes,
     warnings,
   };

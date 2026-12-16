@@ -1,7 +1,7 @@
 import { and, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import { pairingDecisions, upozornenie, variants } from "../../db/schema.js";
-import { autoResolveByDedupKey, upsertUpozornenie, type UpozornenieExecutor } from "../upozornenia/service.js";
+import { autoResolveByDedupKey, SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX, upsertUpozornenie, type UpozornenieExecutor } from "../upozornenia/service.js";
 
 // „Predaj skončil" pri produkte, ktorý má kusy v sklade predajne
 // (rozhodnutie majiteľa 16. 12. 2026): appka predajňu nikdy nezapisuje, takže
@@ -10,8 +10,6 @@ import { autoResolveByDedupKey, upsertUpozornenie, type UpozornenieExecutor } fr
 // ostáva čakajúce a karta v Upozorneniach uvedie veľkosti a kusy. Keď import
 // ukáže, že žiadna veľkosť nemá kusy v predajni, najbližší stavový zápis
 // Predaj skončil dokončí sám a kartu zatvorí („dokončené po doprodaní").
-
-export const SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX = "predaj-skoncil-kusy:";
 
 export interface SaleEndedShopStock {
   readonly productKey: string;

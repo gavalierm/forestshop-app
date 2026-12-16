@@ -1,7 +1,7 @@
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
-import { upozornenie, variants } from "../../db/schema.js";
-import { revertPairingDecisionRow } from "../pairing-review/decisions.js";
+import { pairingDecisions, upozornenie, variants } from "../../db/schema.js";
+import { record } from "../audit/service.js";
 import type { UpozornenieSourceValue, UpozornenieTypeValue } from "./queries.js";
 
 // `Pick<Database, ...>` (rovnaký dôvod ako `audit/service.ts`'s
@@ -174,6 +174,70 @@ export const VELKOST_VYPNUTA_DEDUP_PREFIX = "velkost-vypnuta:";
 /** dedupKey karty `velkost_vypnuta` pre PRODUKT so značkou „Dodávateľ nemá skladom",
  * ktorý dodávateľ znova má (`restock/switch-off.ts`): `produkt-nema:<productKey>`. */
 export const PRODUKT_ZNACKA_DEDUP_PREFIX = "produkt-nema:";
+/** dedupKey karty `predaj_skoncil_kusy` (Predaj skončil pri kusoch v predajni,
+ * `shoptet-writeback/sale-ended-shop-stock.ts`): `predaj-skoncil-kusy:<productKey>`. */
+export const SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX = "predaj-skoncil-kusy:";
+
+type PairingDecisionStatus = (typeof pairingDecisions.$inferSelect)["status"];
+
+// Rozhodnutia Párovania, z ktorých vznikajú karty produktu `produkt-nema:` a `predaj-skoncil-kusy:`.
+const PRODUCT_CARD_DECISIONS: readonly PairingDecisionStatus[] = ["unavailable", "discontinued"];
+
+/**
+ * Karty produktu „dodávateľ ho znova má" (`produkt-nema:<produkt>`) a
+ * „Predaj skončil, kusy v predajni" (`predaj-skoncil-kusy:<produkt>`) platia
+ * len pri rozhodnutí, z ktorého vznikli. Keď sa rozhodnutie zmení z „Dodávateľ
+ * nemá skladom" alebo „Predaj skončil" na akékoľvek iné alebo sa zruší
+ * (`nextStatus` `null`), obe sa zatvoria. Jediné miesto pre zápis rozhodnutia
+ * (`pairing-review/decisions.ts`) aj jeho zrušenie (`revertPairingDecisionRow`).
+ */
+export async function closeProductDecisionCards(
+  tx: UpozornenieExecutor,
+  input: { readonly productKey: string; readonly previousStatus: PairingDecisionStatus | null; readonly nextStatus: PairingDecisionStatus | null; readonly now: Date },
+): Promise<void> {
+  if (input.previousStatus === null || input.previousStatus === input.nextStatus || !PRODUCT_CARD_DECISIONS.includes(input.previousStatus)) return;
+  for (const prefix of [PRODUKT_ZNACKA_DEDUP_PREFIX, SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX]) {
+    await autoResolveByDedupKey(tx, `${prefix}${input.productKey}`, input.now);
+  }
+}
+
+/**
+ * „↩ Vrátiť" / „Zrušiť značku" (rozhodnutie Párovania): zmaže rozhodnutie
+ * produktu (`onlyStatus` = len rozhodnutie s týmto stavom) a zapíše audit.
+ * Zámerne NEMAŽE odkaz v `product_supplier_link_override` (design komentár
+ * na tickete) — človek ho môže chcieť ponechať aj po vrátení rozhodnutia späť
+ * na "nezrevidované". Idempotentné: produkt bez (takého) rozhodnutia
+ * (dvojklik / zastaraná karta) je no-op, nikdy chyba — nič sa nezmenilo, takže
+ * sa ani nepíše audit záznam (rovnaký princíp ako "audit `entity` = to, čo sa
+ * REÁLNE mutuje", `.claude/rules/orders.md`). Volá ho `setPairingDecision`
+ * (`pairing-review/decisions.ts`) aj „✓ Vybavené" na karte produktu, ktorý
+ * dodávateľ znova má (`resolveUpozornenie`) — preto je tu, nie v Párovaní
+ * (bez kruhového importu). Zrušená značka produktu zatvorí aj jeho karty
+ * (`closeProductDecisionCards`) — bez značky už nie sú pravdivé.
+ */
+export async function revertPairingDecisionRow(
+  tx: Pick<Database, "delete" | "insert" | "select" | "update">,
+  input: { readonly productKey: string; readonly actorUserId: string; readonly now: Date; readonly onlyStatus?: PairingDecisionStatus },
+): Promise<void> {
+  const [previous] = await tx
+    .select({ status: pairingDecisions.status, url: pairingDecisions.url })
+    .from(pairingDecisions)
+    .where(eq(pairingDecisions.productKey, input.productKey))
+    .limit(1);
+  if (previous === undefined) return;
+  if (input.onlyStatus !== undefined && previous.status !== input.onlyStatus) return;
+
+  await tx.delete(pairingDecisions).where(eq(pairingDecisions.productKey, input.productKey));
+  await closeProductDecisionCards(tx, { productKey: input.productKey, previousStatus: previous.status, nextStatus: null, now: input.now });
+  await record(tx, {
+    at: input.now,
+    actorUserId: input.actorUserId,
+    action: "pairing_decision.reverted",
+    entity: "pairing_decision",
+    entityId: input.productKey,
+    data: { productKey: input.productKey, previousStatus: previous.status, previousUrl: previous.url },
+  });
+}
 
 type MarkExecutor = Pick<Database, "select" | "update">;
 

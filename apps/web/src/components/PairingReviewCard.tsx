@@ -404,10 +404,10 @@ export function PairingReviewCard({
 
                   {/* issue 398 — vysvetlenie dôsledku pri už rozhodnutom
                       terminálnom stave: appka SAMA nič na eshope nemení hneď,
-                      reálne prepnutie robí nočná automatika (E7 stavový writeback). */}
+                      reálne prepnutie robí hodinový stavový zápis (E7 stavový writeback). */}
                   {item.decision !== null && !panelOpen && isMark && (
                     <p className="pairing-review-terminal-note" data-testid={`pairing-review-terminal-note-${item.productKey}`}>
-                      Zápis do e-shopu urobí nočná automatika (stavový zápis). Značka má prednosť: automatika produkt nezapne, kým značku nezrušíš.
+                      Zápis do e-shopu urobí hodinový stavový zápis. Značka má prednosť: automatika produkt nezapne, kým značku nezrušíš.
                     </p>
                   )}
 

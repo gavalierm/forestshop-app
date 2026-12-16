@@ -471,7 +471,9 @@ paths:
   stavový zápis a sám ho zatvorí po doprodaní. Dokončenie po doprodaní
   (`completedAfterSellOut`) sa určí podľa karty `predaj-skoncil-kusy:` (otvorenej
   aj vybavenej) založenej po poslednej zmene rozhodnutia, nie podľa otvorenej
-  karty. „Zrušiť značku“ produktu (`revertPairingDecisionRow`) zatvorí karty
+  karty. Zmena aj zrušenie rozhodnutia z „Dodávateľ nemá skladom“ / „Predaj
+  skončil“ (`closeProductDecisionCards` v `upozornenia/service.ts`, volá ho zápis
+  rozhodnutia aj `revertPairingDecisionRow`) zatvorí karty
   `produkt-nema:<produkt>` aj `predaj-skoncil-kusy:<produkt>`.
   Typ `sklad_dodavatelov` nesie po novom aj dve karty katalógového importu
   (bez odkazu): „Sklad dodávateľov je prázdny…“ (`zapis-stavov:sklad-dodavatelov-prazdny`,

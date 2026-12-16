@@ -9,7 +9,8 @@
 //  - VIAC skladov (rozhodnutie majiteľa 16. 12. 2026): sleduje sa IBA sklad
 //    dodávateľov (`stock_by_warehouse[sklad dodávateľov]`), pokles z > 0 na
 //    <= 0, ktorý nespravila appka. Sklad dodávateľov mení len automatika appky
-//    (1000 / 0) a človek, takže každý taký pokles je ručné vypnutie — značka
+//    (1000 / 0) a človek, takže každý taký pokles je ručné vypnutie (okrem
+//    prázdneho skladu dodávateľov, `StockWatch.empty`) — značka
 //    vznikne aj bez potvrdenia dodávateľa, karta len pri potvrdenom „má"
 //    (inak ju ukáže automatika, keď dodávateľ znova hlási „má",
 //    `switch-off.ts`). Pokles skladu PREDAJNE (predaj, nároky) ani jeho
@@ -26,9 +27,11 @@
 //
 // Značka sa zruší (a karta sa sama zatvorí): pri jednom sklade, keď variant
 // znova prejde do `sellable`; pri viacerých, keď import ukáže ZVÝŠENIE skladu
-// dodávateľov (ručné zapnutie v Shoptete); vždy, keď variant prejde do
-// `discontinued` (predaj skončil). Značka z tlačidla, ktorú stavový zápis
-// ešte neposlal (`manual_off_synced_at`), ani značka, ktorej 0 appka
+// dodávateľov (ručné zapnutie v Shoptete), aj z chýbajúcej hodnoty v DB (značka
+// z obdobia jedného skladu); vždy, keď skončí predaj VEĽKOSTI (skrytá veľkosť
+// alebo text „Predaj skončil“) alebo variant zo Shoptetu zmizne. Skrytý
+// produkt (`discontinued` pre viditeľnosť produktu) značku nezruší. Značka z
+// tlačidla, ktorú stavový zápis ešte neposlal (`manual_off_synced_at`), ani značka, ktorej 0 appka
 // zapísala po začiatku importu, sa nezruší. Zruší ju aj „✓ Vybavené" na
 // karte a tlačidlo „Zrušiť značku" (rozhodnutie majiteľa 6. 12. 2026,
 // `upozornenia/service.ts`'s `clearManualOffMark`).
@@ -57,9 +60,9 @@ import {
 } from "../../db/schema.js";
 import { getZonedDateParts } from "../../timezone.js";
 import { autoResolveByDedupKey, PRODUKT_ZNACKA_DEDUP_PREFIX, upsertUpozornenie, VELKOST_VYPNUTA_DEDUP_PREFIX } from "../upozornenia/service.js";
-import { automationScope, restockEligible, soldOutRestockBranch, supplierStockOfVariant, switchOnBranch, warehouseStockSql } from "./queries.js";
+import { automationScope, noSaleEndedText, restockEligible, soldOutRestockBranch, supplierStockOfVariant, switchOnBranch, warehouseStockSql } from "./queries.js";
 
-export type ManualOffExecutor = Pick<Database, "insert" | "select" | "update">;
+export type ManualOffExecutor = Pick<Database, "delete" | "insert" | "select" | "update">;
 
 /**
  * Čo katalógový import sleduje (`catalog/ingest.ts`):
@@ -67,9 +70,10 @@ export type ManualOffExecutor = Pick<Database, "insert" | "select" | "update">;
  *  - `warehouse` — export so skladmi a nastaveným skladom dodávateľov, ktorý
  *    export má; `empty` = sklad dodávateľov je prázdny (žiadny riadok
  *    exportu okrem ukončených v ňom nemá kladnú hodnotu — nový sklad s
- *    nulami): východisko neprebehne a vznikne karta;
+ *    nulami): poklesy sa neoznačia, východisko neprebehne (alebo znova čaká)
+ *    a vznikne karta;
  *  - `none` — export so skladmi bez známeho skladu dodávateľov (nič sa
- *    neoznačí ani nezruší okrem prechodu do `discontinued`, východisko čaká).
+ *    neoznačí ani nezruší okrem konca predaja veľkosti, východisko čaká).
  */
 export type StockWatch =
   | { readonly kind: "total" }
@@ -131,7 +135,7 @@ export function formatLocalDateTime(instant: Date): string {
 export interface StockChanges {
   /** Pokles zásoby (jeden sklad) alebo skladu dodávateľov (viac skladov) z > 0 na <= 0. */
   readonly dropped: readonly string[];
-  /** Zvýšenie skladu dodávateľov z <= 0 na > 0 pri veľkosti so značkou (len viac skladov). */
+  /** Zvýšenie skladu dodávateľov z <= 0 (alebo chýbajúcej hodnoty v DB) na > 0 pri veľkosti so značkou (len viac skladov). */
   readonly raised: readonly string[];
 }
 
@@ -155,7 +159,8 @@ export interface ImportedVariant {
  *    ktorý hodnotu v DB nastavil (`last_seen_at`), alebo neskôr — starší export
  *    ju v DB vrátil na kladnú a tento import vidí len zápis appky.
  * Zvýšenie vynechá, keď appka zapísala 0 v okamihu `importStartedAt` alebo
- * neskôr (export môže byť starší než zápis).
+ * neskôr (export môže byť starší než zápis). Pri prázdnom sklade dodávateľov
+ * (`StockWatch.empty`) poklesy nehľadá.
  */
 export async function findStockChanges(
   tx: ManualOffExecutor,
@@ -171,10 +176,14 @@ export async function findStockChanges(
   const notAppOffSinceLastImport = or(isNull(variants.appOffWrittenAt), sql`${variants.appOffWrittenAt} < ${variants.lastSeenAt}`) as SQL;
 
   const supplierValue = (r: ImportedVariant): number | null => (watch.kind === "warehouse" ? (r.stockByWarehouse?.[watch.name] ?? null) : null);
+  // Prázdny sklad dodávateľov (`StockWatch.empty`) nie je ručné vypnutie
+  // všetkého: rovnaká poistka ako pri východisku (`applyManualOffBaseline`).
   const dropCandidates =
     watch.kind === "total"
       ? records.filter((r) => r.state === "out_of_stock").map((r) => r.code)
-      : records.filter((r) => r.state !== "discontinued" && (supplierValue(r) ?? 1) <= 0).map((r) => r.code);
+      : watch.empty
+        ? []
+        : records.filter((r) => r.state !== "discontinued" && (supplierValue(r) ?? 1) <= 0).map((r) => r.code);
   const dbWasPositive =
     watch.kind === "total"
       ? gt(variants.stock, 0)
@@ -200,7 +209,9 @@ export async function findStockChanges(
           and(
             inArray(variants.code, batch),
             isNotNull(variants.manualOffAt),
-            sql`(${variants.stockByWarehouse} ->> ${watch.name}) is not null`,
+            // Bez hodnoty skladu dodávateľov v DB (značka z obdobia jedného
+            // skladu: NULL alebo chýbajúci kľúč) je kladná hodnota v exporte
+            // tiež ručné zapnutie (`warehouseStockSql` ju berie ako 0).
             lte(warehouseStockSql(watch.name), 0),
             or(isNull(variants.appOffWrittenAt), sql`${variants.appOffWrittenAt} < ${importStartedAt}`),
           ),
@@ -289,8 +300,8 @@ async function markManualOff(tx: ManualOffExecutor, scope: SQL, now: Date, reaso
  * označí ručne vypnuté veľkosti z `changes.dropped` a založí/obnoví im kartu;
  * pri prvom importe po nasadení spraví jednorazové východisko
  * (`applyManualOffBaseline`); zruší značku variantom, ktoré sa znova
- * predávajú (jeden sklad: `sellable`; viac skladov: `changes.raised`) alebo
- * sú už `discontinued`, a ich karty zatvorí.
+ * predávajú (jeden sklad: `sellable`; viac skladov: `changes.raised`), ktorým
+ * skončil predaj veľkosti alebo zmizli, a ich karty zatvorí.
  */
 export async function applyManualOff(
   tx: ManualOffExecutor,
@@ -309,6 +320,12 @@ export async function applyManualOff(
   }
   const baseline = await applyManualOffBaseline(tx, now, watch);
 
+  // Iba ukončená VEĽKOSŤ (skrytá veľkosť alebo text „Predaj skončil“,
+  // `isSaleEndedVariant`). Nie `discontinued` celé: skrytý produkt (hidden,
+  // blocked, …) je `discontinued`, ale predaj jeho veľkostí neskončil a značka
+  // musí ostať. Variant, ktorý zo Shoptetu dočasne zmizol, si značku tiež
+  // ponechá: po návrate by ho inak automatika zapla.
+  const saleEnded = or(eq(variants.variantVisibility, "0"), not(noSaleEndedText));
   const backOnSale =
     watch.kind === "total" ? eq(variants.state, "sellable") : watch.kind === "warehouse" && changes.raised.length > 0 ? inArray(variants.code, [...changes.raised]) : sql`false`;
   const clearedRows = await tx
@@ -317,7 +334,7 @@ export async function applyManualOff(
     .where(
       and(
         isNotNull(variants.manualOffAt),
-        or(eq(variants.state, "discontinued"), and(backOnSale, markWrittenBeforeImport(now))),
+        or(saleEnded, and(backOnSale, markWrittenBeforeImport(now))),
       ),
     )
     .returning({ code: variants.code });
@@ -357,16 +374,24 @@ function markWrittenBeforeImport(importStartedAt: Date): SQL {
  * nový sklad s nulami by označil všetko, nenastavený by východisko spotreboval
  * naprázdno. Prázdny sklad = karta „Sklad dodávateľov je prázdny" (zatvorí sa
  * sama, keď sklad prestane byť prázdny); automatika pri viacerých skladoch
- * dovtedy nebeží (`isWarehouseBaselineDone`). Spúšťa sa najviac raz, takže
- * veľkosť, ktorej značku operátor zrušil, už znova neoznačí. Okamih určuje
- * riadok v DB (vložený v tej istej transakcii), nie čas: rollback importu
+ * dovtedy nebeží (`isWarehouseBaselineDone`). Prázdny sklad aj po východisku
+ * riadok `warehouse` zmaže: automatika sa zastaví a po vyplnení sa východisko
+ * spraví znova (ručné vypnutia počas prázdneho skladu import nezachytí). Inak
+ * sa spúšťa najviac raz, takže veľkosť, ktorej značku operátor zrušil, už
+ * znova neoznačí. Okamih určuje riadok v DB (vložený v tej istej
+ * transakcii), nie čas: rollback importu
  * vráti aj riadok, takže východisko sa spraví presne raz, nad prijatým
  * importom.
  */
 async function applyManualOffBaseline(tx: ManualOffExecutor, now: Date, watch: StockWatch): Promise<readonly string[] | null> {
   if (watch.kind === "none") return null;
   await syncSupplierWarehouseEmptyCard(tx, watch, now);
-  if (watch.kind === "warehouse" && watch.empty) return null;
+  if (watch.kind === "warehouse" && watch.empty) {
+    // Sklad dodávateľov sa vyprázdnil aj po východisku: východisko znova čaká,
+    // takže automatika nebeží a po vyplnení sa spraví znova.
+    await tx.delete(restockManualOffBaseline).where(eq(restockManualOffBaseline.id, WAREHOUSE_BASELINE_ID));
+    return null;
+  }
   const inserted = await tx
     .insert(restockManualOffBaseline)
     .values({ id: watch.kind === "total" ? BASELINE_ID : WAREHOUSE_BASELINE_ID, doneAt: now })

@@ -151,8 +151,11 @@ paths:
   produkte s rozhodnutím Párovania `unavailable`/`discontinued` — tam je
   pokles zásoby vlastný zápis appky (stavový zápis), nie ručné vypnutie, a
   restock ho smie zapnúť. Značka sa zruší a karta sa sama zatvorí, keď
-  variant prejde do `sellable` (ručne alebo restockom) alebo `discontinued`
-  (predaj skončil). **„✓ Vybavené" na karte zruší značku** (rozhodnutie
+  variant prejde do `sellable` (ručne alebo restockom; pri viacerých skladoch
+  zvýšenie skladu dodávateľov, aj z chýbajúcej hodnoty v DB), skončí predaj
+  VEĽKOSTI (skrytá veľkosť alebo text „skon“, `isSaleEndedVariant`). Skrytý
+  produkt (`discontinued` pre viditeľnosť produktu) ani variant, ktorý dočasne
+  zmizne z exportu, značku NEZRUŠIA (recenzia 2, 16. 12. 2026). **„✓ Vybavené" na karte zruší značku** (rozhodnutie
   majiteľa 6. 12. 2026: majiteľ veľkosti vypína, keď produkt už nechce
   predávať, hoci ho dodávateľ má) — `resolveUpozornenie` v tej istej
   transakcii ako vybavenie karty, LEN pri type `velkost_vypnuta` a LEN pri
@@ -183,7 +186,9 @@ paths:
   prázdny (`StockWatch.empty`: žiadny neukončený riadok exportu v ňom nemá
   kladnú hodnotu) — inak karta `sklad_dodavatelov` „Sklad dodávateľov je
   prázdny…“ (dedupKey `zapis-stavov:sklad-dodavatelov-prazdny`, zatvorí sa
-  sama). Kým riadok `warehouse` neexistuje, restock pri viacerých skladoch
+  sama). Prázdny sklad aj neskôr po východisku: poklesy sa neoznačia a riadok
+  `warehouse` sa zmaže, takže po vyplnení sa východisko spraví znova. Kým
+  riadok `warehouse` neexistuje, restock pri viacerých skladoch
   vráti `stopped` s dôvodom a nič nezapíše (`isWarehouseBaselineDone`);
   testy, ktoré púšťajú restock pri dvoch skladoch bez importu, riadok vkladajú
   samy. **Súbeh so stavovým zápisom:** restock drží `STOCK_WRITE_LOCK_KEY`
@@ -1109,7 +1114,9 @@ paths:
 - **Dva sklady (model 16. 12. 2026): restock zapína AJ vypína.** Pri `stock:<sklad
   dodávateľov>` zapne (1000) veľkosť, ktorú dodávateľ potvrdene má, a vypne (0,
   `restock/switch-off.ts`) veľkosť so skladom dodávateľov > 0, ktorú dodávateľ
-  potvrdene nemá (≤ 48 h, strop 50 zvlášť, bez ukončených). Pri jednom sklade iba
+  potvrdene nemá (≤ 48 h, bez ukončených). Strop 50 je spoločný pre zapnutie aj
+  vypnutie, zapínanie má prednosť; počty nad strop sú vo výsledku behu
+  (`overLimit`, `offOverLimit`). Pri jednom sklade iba
   zapína (0 by išla do predajne). Ručná značka (`manual_off_at`, tlačidlo
   „Dodávateľ nemá“ alebo pokles 1000 → 0 v sklade dodávateľov, ktorý nespravila
   appka) a rozhodnutie Párovania unavailable/discontinued (`noTerminalDecision`)

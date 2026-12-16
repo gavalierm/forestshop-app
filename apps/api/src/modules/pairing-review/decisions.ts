@@ -3,8 +3,7 @@ import type { Database } from "../../db/client.js";
 import { pairingCandidateSets, pairingDecisions, products, variants } from "../../db/schema.js";
 import { record } from "../audit/service.js";
 import { upsertProductSupplierLink, type UpsertExecutor } from "../orders/supplier-link-assignment.js";
-import { SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX } from "../shoptet-writeback/sale-ended-shop-stock.js";
-import { autoResolveByDedupKey, PRODUKT_ZNACKA_DEDUP_PREFIX } from "../upozornenia/service.js";
+import { closeProductDecisionCards, revertPairingDecisionRow } from "../upozornenia/service.js";
 
 // issue 387 E6 — "Eshop → Párovanie": aplikácia ČLOVEKOVHO rozhodnutia.
 // Design komentár na tickete (issue 387 E6) — guard proti súbežnému prepisu
@@ -56,8 +55,9 @@ interface UpsertDecisionRowInput {
 // `pairing_decision` riadku + auditný záznam nesúci PREDOŠLÚ hodnotu (rovnaký
 // princíp ako `upsertProductSupplierLink`'s vlastný audit). `state_synced_at`
 // sa VŽDY nuluje — predošlý sync (ak nejaký existoval) sa týkal STARÉHO
-// stavu, E7 ho musí zistiť/odoslať odznova.
-async function upsertPairingDecisionRow(tx: UpsertExecutor, input: UpsertDecisionRowInput): Promise<void> {
+// stavu, E7 ho musí zistiť/odoslať odznova. Zmena z „Dodávateľ nemá skladom"
+// / „Predaj skončil" zatvorí karty produktu (`closeProductDecisionCards`).
+async function upsertPairingDecisionRow(tx: UpsertExecutor & Pick<Database, "update">, input: UpsertDecisionRowInput): Promise<void> {
   const [previous] = await tx
     .select({ status: pairingDecisions.status, url: pairingDecisions.url })
     .from(pairingDecisions)
@@ -86,6 +86,7 @@ async function upsertPairingDecisionRow(tx: UpsertExecutor, input: UpsertDecisio
         stateSyncedAt: null,
       },
     });
+  await closeProductDecisionCards(tx, { productKey: input.productKey, previousStatus: previous?.status ?? null, nextStatus: input.status, now: input.now });
 
   await record(tx, {
     at: input.now,
@@ -100,46 +101,6 @@ async function upsertPairingDecisionRow(tx: UpsertExecutor, input: UpsertDecisio
       newStatus: input.status,
       newUrl: input.url,
     },
-  });
-}
-
-/**
- * „↩ Vrátiť" / „Zrušiť značku" (rozhodnutie Párovania): zmaže rozhodnutie
- * produktu (`onlyStatus` = len rozhodnutie s týmto stavom) a zapíše audit.
- * Zámerne NEMAŽE odkaz v `product_supplier_link_override` (design komentár
- * na tickete) — človek ho môže chcieť ponechať aj po vrátení rozhodnutia späť
- * na "nezrevidované". Idempotentné: produkt bez (takého) rozhodnutia
- * (dvojklik / zastaraná karta) je no-op, nikdy chyba — nič sa nezmenilo, takže
- * sa ani nepíše audit záznam (rovnaký princíp ako "audit `entity` = to, čo sa
- * REÁLNE mutuje", `.claude/rules/orders.md`). Volá ho aj „✓ Vybavené" na
- * karte produktu, ktorý dodávateľ znova má (`upozornenia/service.ts`).
- * Zrušená značka produktu zatvorí aj jeho karty „dodávateľ ho znova má"
- * (`produkt-nema:<produkt>`) a „Predaj skončil, kusy v predajni"
- * (`predaj-skoncil-kusy:<produkt>`) — bez značky už nie sú pravdivé.
- */
-export async function revertPairingDecisionRow(
-  tx: UpsertExecutor & Pick<Database, "delete" | "update">,
-  input: { readonly productKey: string; readonly actorUserId: string; readonly now: Date; readonly onlyStatus?: PairingDecisionStatus },
-): Promise<void> {
-  const [previous] = await tx
-    .select({ status: pairingDecisions.status, url: pairingDecisions.url })
-    .from(pairingDecisions)
-    .where(eq(pairingDecisions.productKey, input.productKey))
-    .limit(1);
-  if (previous === undefined) return;
-  if (input.onlyStatus !== undefined && previous.status !== input.onlyStatus) return;
-
-  await tx.delete(pairingDecisions).where(eq(pairingDecisions.productKey, input.productKey));
-  for (const prefix of [PRODUKT_ZNACKA_DEDUP_PREFIX, SALE_ENDED_SHOP_STOCK_DEDUP_PREFIX]) {
-    await autoResolveByDedupKey(tx, `${prefix}${input.productKey}`, input.now);
-  }
-  await record(tx, {
-    at: input.now,
-    actorUserId: input.actorUserId,
-    action: "pairing_decision.reverted",
-    entity: "pairing_decision",
-    entityId: input.productKey,
-    data: { productKey: input.productKey, previousStatus: previous.status, previousUrl: previous.url },
   });
 }
 
