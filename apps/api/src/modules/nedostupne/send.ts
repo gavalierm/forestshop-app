@@ -74,9 +74,9 @@ export async function buildEmailForType(db: Database, ctx: NedostupneEmailContex
     // vyrenderovaním — rovnaká cesta pre náhľad aj skutočné odoslanie
     // (táto funkcia je volaná z OBOCH, `.claude/rules/mail-templates.md`).
     const products = await resolveReplacementProducts(db, ctx.replacementUrls);
-    return buildAlternativeEmail(template, ctx.customerName, ctx.itemName, products);
+    return buildAlternativeEmail(template, ctx.customerName, ctx.orderCode, ctx.itemName, products);
   }
-  return buildUnavailableEmail(await resolveTemplate(db, "nedostupne"), ctx.customerName);
+  return buildUnavailableEmail(await resolveTemplate(db, "nedostupne"), ctx.customerName, ctx.orderCode);
 }
 
 export type SendNedostupneResult =

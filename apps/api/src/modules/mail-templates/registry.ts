@@ -85,6 +85,7 @@ const KONTAKTUJTE_NAS = "Ak máte akékoľvek otázky, pokojne nás kontaktujte.
 
 const POSTA_PLACEHOLDERS: readonly PlaceholderDef[] = [
   MENO,
+  CISLO_OBJEDNAVKY,
   { name: "cislo_zasielky", label: "Číslo zásielky", example: { kind: "text", text: "RR123456789SK" } },
   { name: "posta", label: "Názov pošty", example: { kind: "text", text: "Pošta Žilina 1" } },
   { name: "adresa_posty", label: "Adresa pošty (nemusí byť známa)", example: { kind: "text", text: "Sládkovičova 1, Žilina" } },
@@ -129,13 +130,13 @@ const KINDS: readonly MailTemplateKind[] = [
     key: "nedostupne",
     label: "Nedostupný tovar — bez návrhu náhrady",
     description: "Ospravedlnenie zákazníkovi, keď objednaný tovar nie je dostupný a nevieme, kedy bude.",
-    ownPlaceholders: [MENO],
+    ownPlaceholders: [MENO, CISLO_OBJEDNAVKY],
     defaultText: {
-      subject: "Informácia o dostupnosti vašej objednávky — Forestshop.sk",
+      subject: "Informácia o dostupnosti vašej objednávky č. {{cislo_objednavky}} — Forestshop.sk",
       body: [
         "Dobrý deň, **{{meno_zakaznika}}**,",
         "",
-        "veľmi sa ospravedlňujeme, ale tovar ktorý ste si objednali je momentálne nedostupný a nevieme kedy bude naskladnený. Z toho dôvodu nevieme Vašu objednávku úspešne vybaviť.",
+        "veľmi sa ospravedlňujeme, ale tovar ktorý ste si objednali v objednávke č. **{{cislo_objednavky}}** je momentálne nedostupný a nevieme kedy bude naskladnený. Z toho dôvodu nevieme Vašu objednávku úspešne vybaviť.",
         "",
         "S pozdravom,",
         "**Drlík, Forestshop.sk**",
@@ -148,6 +149,7 @@ const KINDS: readonly MailTemplateKind[] = [
     description: "To isté, ale so zoznamom náhradných produktov, ktoré k tovaru vedieme.",
     ownPlaceholders: [
       MENO,
+      CISLO_OBJEDNAVKY,
       { name: "nazov_tovaru", label: "Názov nedostupného tovaru", example: { kind: "text", text: "Nohavice FOREST 1003" } },
       {
         name: "zoznam_nahrad",
@@ -160,11 +162,11 @@ const KINDS: readonly MailTemplateKind[] = [
       },
     ],
     defaultText: {
-      subject: "Alternatívy k vášmu tovaru — Forestshop.sk",
+      subject: "Alternatívy k vášmu tovaru z objednávky č. {{cislo_objednavky}} — Forestshop.sk",
       body: [
         "Dobrý deň, **{{meno_zakaznika}}**,",
         "",
-        "Radi by sme vás informovali, že produkt **{{nazov_tovaru}}** z vašej objednávky je momentálne **nedostupný**.",
+        "Radi by sme vás informovali, že produkt **{{nazov_tovaru}}** z vašej objednávky č. **{{cislo_objednavky}}** je momentálne **nedostupný**.",
         "",
         "{{#ak zoznam_nahrad}}Radi by sme vám preto ponúkli tieto **alternatívne produkty**:{{inak}}Radi vám pomôžeme nájsť vhodnú alternatívu — stačí nás kontaktovať.{{/ak}}",
         "{{zoznam_nahrad}}",
@@ -183,9 +185,9 @@ const KINDS: readonly MailTemplateKind[] = [
     description: "Prvý e-mail, keď zásielka dorazí na poštu a čaká na vyzdvihnutie.",
     ownPlaceholders: POSTA_PLACEHOLDERS,
     defaultText: {
-      subject: "Vaša zásielka čaká na vyzdvihnutie | {{cislo_zasielky}}",
+      subject: "Vaša zásielka čaká na vyzdvihnutie | {{cislo_zasielky}} | objednávka č. {{cislo_objednavky}}",
       body: postaBody(
-        `vaša zásielka č. **{{cislo_zasielky}}** je uložená ${POSTA_MIESTO} a čaká na vyzdvihnutie.`,
+        `vaša zásielka č. **{{cislo_zasielky}}** k objednávke č. **{{cislo_objednavky}}** je uložená ${POSTA_MIESTO} a čaká na vyzdvihnutie.`,
         "{{#ak termin_vyzdvihnutia}}Prosím vyzdvihnite si ju do **{{termin_vyzdvihnutia}}**, aby nebola vrátená späť odosielateľovi.{{inak}}Prosím vyzdvihnite si ju čo najskôr, aby nebola vrátená späť odosielateľovi.{{/ak}}",
       ),
     },
@@ -196,9 +198,9 @@ const KINDS: readonly MailTemplateKind[] = [
     description: "Druhý e-mail, keď zásielka na pošte stále čaká.",
     ownPlaceholders: POSTA_PLACEHOLDERS,
     defaultText: {
-      subject: "Pripomienka: zásielka stále čaká | {{cislo_zasielky}}",
+      subject: "Pripomienka: zásielka stále čaká | {{cislo_zasielky}} | objednávka č. {{cislo_objednavky}}",
       body: postaBody(
-        `opätovne vás upozorňujeme, že vaša zásielka č. **{{cislo_zasielky}}** je stále uložená ${POSTA_MIESTO} a zatiaľ nebola vyzdvihnutá.`,
+        `opätovne vás upozorňujeme, že vaša zásielka č. **{{cislo_zasielky}}** k objednávke č. **{{cislo_objednavky}}** je stále uložená ${POSTA_MIESTO} a zatiaľ nebola vyzdvihnutá.`,
         "{{#ak termin_vyzdvihnutia}}Termín na vyzdvihnutie sa blíži: **{{termin_vyzdvihnutia}}**. Po tomto dátume bude zásielka vrátená.{{inak}}Prosím vyzdvihnite si ju čo najskôr. Zásielka bude čoskoro vrátená odosielateľovi.{{/ak}}",
       ),
     },
@@ -209,9 +211,9 @@ const KINDS: readonly MailTemplateKind[] = [
     description: "Tretí e-mail — posledné upozornenie pred vrátením zásielky.",
     ownPlaceholders: POSTA_PLACEHOLDERS,
     defaultText: {
-      subject: "Posledné upozornenie: zásielka bude vrátená | {{cislo_zasielky}}",
+      subject: "Posledné upozornenie: zásielka bude vrátená | {{cislo_zasielky}} | objednávka č. {{cislo_objednavky}}",
       body: postaBody(
-        `toto je naše posledné upozornenie — vaša zásielka č. **{{cislo_zasielky}}** je stále ${POSTA_MIESTO}.`,
+        `toto je naše posledné upozornenie — vaša zásielka č. **{{cislo_zasielky}}** k objednávke č. **{{cislo_objednavky}}** je stále ${POSTA_MIESTO}.`,
         "{{#ak termin_vyzdvihnutia}}Ak si ju nevyzdvihnete do **{{termin_vyzdvihnutia}}**, bude vrátená späť odosielateľovi.{{inak}}Ak si ju čoskoro nevyzdvihnete, bude vrátená späť odosielateľovi.{{/ak}}",
       ),
     },
@@ -222,9 +224,9 @@ const KINDS: readonly MailTemplateKind[] = [
     description: "Štvrtý a každý ďalší e-mail — zásielka sa v najbližších dňoch vracia.",
     ownPlaceholders: POSTA_PLACEHOLDERS,
     defaultText: {
-      subject: "Posledná výzva: zásielka bude vrátená | {{cislo_zasielky}}",
+      subject: "Posledná výzva: zásielka bude vrátená | {{cislo_zasielky}} | objednávka č. {{cislo_objednavky}}",
       body: postaBody(
-        `napriek opakovaným upozorneniam vaša zásielka č. **{{cislo_zasielky}}** je stále nevyzdvihnutá ${POSTA_MIESTO}.`,
+        `napriek opakovaným upozorneniam vaša zásielka č. **{{cislo_zasielky}}** k objednávke č. **{{cislo_objednavky}}** je stále nevyzdvihnutá ${POSTA_MIESTO}.`,
         "Zásielka bude v najbližších dňoch vrátená späť. Ak ju stále chcete, prosím kontaktujte nás čo najskôr.",
       ),
     },
@@ -235,7 +237,7 @@ const KINDS: readonly MailTemplateKind[] = [
     description: "E-mail zákazníkovi, ktorého objednávka sa vybavuje dlhšie než obvykle.",
     ownPlaceholders: [MENO, CISLO_OBJEDNAVKY],
     defaultText: {
-      subject: "📦 Stav vašej objednávky z Forestshop.sk",
+      subject: "📦 Stav vašej objednávky č. {{cislo_objednavky}} z Forestshop.sk",
       body: [
         "Dobrý deň, **{{meno_zakaznika}}**,",
         "",
@@ -290,7 +292,7 @@ const KINDS: readonly MailTemplateKind[] = [
       },
     ],
     defaultText: {
-      subject: "Vaše objednávky spájame do jednej zásielky — Forestshop.sk",
+      subject: "Vaše objednávky {{zoznam_objednavok}} spájame do jednej zásielky — Forestshop.sk",
       body: [
         "Dobrý deň, **{{meno_zakaznika}}**,",
         "",

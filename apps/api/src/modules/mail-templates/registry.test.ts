@@ -85,3 +85,12 @@ describe("kontaktné údaje v odoslanom e-maile sa objavia presne raz (issue 379
     expect(out.text).not.toContain(WEB_FORESTSHOP_LABEL);
   });
 });
+
+// Štěpán (16. 12. 2026): odpoveď zákazníka bez čísla objednávky sa nedá
+// priradiť. Číslo preto musí byť v PREDMETE (vidno ho v zozname pošty) aj v tele.
+describe("číslo objednávky v každom e-maile zákazníkovi", () => {
+  it.each(MAIL_TEMPLATE_KEYS.filter((k) => k !== "supplier_order"))("%s ho má v predmete, v texte aj v HTML", (key) => {
+    const out = renderTemplate(MAIL_TEMPLATE_KINDS[key].defaultText, exampleContext(key));
+    for (const part of [out.subject, out.text, out.html]) expect(part).toContain("20260123");
+  });
+});

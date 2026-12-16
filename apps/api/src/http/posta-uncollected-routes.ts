@@ -169,7 +169,7 @@ export function registerPostaUncollectedRoutes(app: Hono<AppBindings>, db: Datab
       const maxReached = already >= MAX_EMAILS;
       const count = Math.min(already + 1, MAX_EMAILS);
       const template = await resolveTemplate(db, postaTemplateKey(count));
-      const built = buildEmail(template, row.name, packageNumber, row.officeName, row.officeAddr, row.retainedTill, new Date());
+      const built = buildEmail(template, row.name, packageNumber, row.orderCode, row.officeName, row.officeAddr, row.retainedTill, new Date());
       return c.json({
         ok: true as const,
         subject: built.subject,

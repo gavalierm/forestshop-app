@@ -308,6 +308,7 @@ export async function runPostaUncollectedLocked(options: RunPostaUncollectedOpti
           await resolveTemplate(db, postaTemplateKey(nextCount)),
           shipment.customerName,
           packageNumber,
+          shipment.externalOrderId,
           cls.officeName,
           cls.officeAddr,
           cls.retainedTill,
